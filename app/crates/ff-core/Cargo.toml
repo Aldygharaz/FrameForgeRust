@@ -1,0 +1,17 @@
+[package]
+name = "ff-core"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+ts-rs.workspace = true
+sha2.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+win32job = "2"

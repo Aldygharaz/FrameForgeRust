@@ -1,0 +1,154 @@
+{
+  "schema": 1,
+  "id": "instagram-feed-portrait",
+  "version": 1,
+  "enabled": true,
+  "pinned": false,
+  "platform": "Instagram",
+  "placement": "Feed (portrait 4:5)",
+  "name": "Instagram Feed 4:5",
+  "context_label": "Organic · 4:5",
+  "context": "organic",
+  "last_verified": "2026-11-23",
+  "sources": [
+    {
+      "title": "Instagram Help — Reels resolution and size",
+      "url": "https://help.instagram.com/1038071743007909"
+    }
+  ],
+  "verification_notes": "4:5 portrait as a feed format is a community convention; video posts are published as Reels in the current app and appear cropped to ~4:5 in the feed grid/preview. Feed aspect ranges published for the Instagram API (e.g. 4:5–16:9) are API context and NOT applied.",
+  "verification_notes_short": null,
+  "verdict_hint": null,
+  "rules": {
+    "aspect_ratios": {
+      "value": [
+        "4:5"
+      ],
+      "status": "recommended",
+      "source_type": "community",
+      "verified": true
+    },
+    "recommended_dimensions": {
+      "value": [
+        {
+          "aspect": "4:5",
+          "w": 1080,
+          "h": 1350
+        }
+      ],
+      "status": "recommended",
+      "source_type": "community",
+      "verified": true
+    },
+    "min_dimensions": {
+      "value": null,
+      "status": "unknown",
+      "source_type": "official",
+      "verified": true
+    },
+    "containers": {
+      "value": [
+        "mp4",
+        "mov"
+      ],
+      "status": "recommended",
+      "source_type": "app_default",
+      "verified": true
+    },
+    "video_codecs": {
+      "value": [
+        "h264"
+      ],
+      "status": "recommended",
+      "source_type": "app_default",
+      "verified": true
+    },
+    "pixel_format": {
+      "value": [
+        "yuv420p"
+      ],
+      "status": "recommended",
+      "source_type": "app_default",
+      "verified": true
+    },
+    "scan": {
+      "value": "progressive",
+      "status": "recommended",
+      "source_type": "app_default",
+      "verified": true
+    },
+    "frame_rate": {
+      "value": {
+        "preserve_source": true,
+        "common": [
+          30,
+          60
+        ],
+        "min": null,
+        "max": null
+      },
+      "status": "recommended",
+      "source_type": "app_default",
+      "verified": true
+    },
+    "color_sdr": {
+      "value": {
+        "primaries": "bt709",
+        "transfer": "bt709",
+        "matrix": "bt709",
+        "range": "tv"
+      },
+      "status": "recommended",
+      "source_type": "app_default",
+      "verified": true
+    },
+    "faststart": {
+      "value": true,
+      "status": "recommended",
+      "source_type": "app_default",
+      "verified": true
+    },
+    "audio_codecs": {
+      "value": [
+        "aac"
+      ],
+      "status": "recommended",
+      "source_type": "app_default",
+      "verified": true
+    },
+    "audio_sample_rate": {
+      "value": [
+        44100,
+        48000
+      ],
+      "status": "recommended",
+      "source_type": "app_default",
+      "verified": true
+    },
+    "audio_channels": {
+      "value": [
+        1,
+        2
+      ],
+      "status": "recommended",
+      "source_type": "app_default",
+      "verified": true
+    },
+    "max_file_size_mb": {
+      "value": null,
+      "status": "unknown",
+      "source_type": "official",
+      "verified": true
+    },
+    "max_duration_s": {
+      "value": null,
+      "status": "unknown",
+      "source_type": "official",
+      "verified": true
+    }
+  },
+  "encoder_hints": {
+    "profile": "high",
+    "audio_sample_rate": 48000
+  }
+}

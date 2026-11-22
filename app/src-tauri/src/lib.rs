@@ -1,0 +1,28 @@
+mod commands;
+mod state;
+
+use tauri::Manager;
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    #[cfg(windows)]
+    ff_core::exec::init_kill_on_close_job().expect("could not create job object");
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            let paths = state::AppPaths::resolve(app.handle())?;
+            let guard = state::init_logging(&paths.log_dir);
+            std::mem::forget(guard);
+            tracing::info!("FrameForge starting up");
+            app.manage(state::AppState::new(paths));
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::get_tools_status,
+            commands::set_ffmpeg_dir,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running FrameForge");
+}

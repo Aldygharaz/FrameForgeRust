@@ -1,0 +1,138 @@
+/* FRAMEFORGE design tokens — v3 "quiet luxury"
+ * Copy to app/src/styles/tokens.css and import it once from app/src/main.tsx
+ * BEFORE the Tailwind entry (or put the @theme block inside the Tailwind entry CSS).
+ * Written for Tailwind CSS v4 (@theme). Components use these tokens only — no raw hex in components.
+ *
+ * Fonts are bundled offline via fontsource:
+ *   npm i @fontsource-variable/inter @fontsource-variable/inter-tight @fontsource-variable/jetbrains-mono
+ *   import '@fontsource-variable/inter'; import '@fontsource-variable/inter-tight'; import '@fontsource-variable/jetbrains-mono';
+ */
+
+@theme {
+  /* surfaces */
+  --color-bg: #0A0B0D;
+  --color-canvas: #0F1114;
+  --color-raised: #15181C;
+  --color-raised-2: #17191D;
+  --color-selected: #1C1F24;
+  --color-seg-on: #2A2E35;
+  --color-viewer: #060708;
+  --color-drop: #0C0E10;
+
+  /* lines */
+  --color-hairline: #1B1E23;
+  --color-line: #23272D;
+  --color-line-strong: #3A3F47;
+  --color-corner: #4A4F57;
+
+  /* text */
+  --color-text: #ECEDEE;
+  --color-text-soft: #C7CBD1;
+  --color-text-muted: #8D939C;
+  --color-text-faint: #7D848E;
+  --color-glyph-off: #6A717B;
+
+  /* brand */
+  --color-ivory: #EFEAE0;
+  --color-ivory-ink: #121212;
+  --color-kbd-bg: #E2DCD0;
+  --color-kbd-ink: #5B574F;
+  --color-gold: #C9A96E;
+
+  /* status */
+  --color-pass: #5DB88A;
+  --color-warn: #E2A64F;
+  --color-action: #E5675A;
+
+  /* disabled */
+  --color-disabled-bg: #23272D;
+  --color-disabled-kbd: #1B1E23;
+
+  /* type */
+  --font-sans: 'Inter Variable', Inter, system-ui, sans-serif;
+  --font-display: 'Inter Tight Variable', 'Inter Tight', 'Inter Variable', Inter, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, monospace;
+
+  --text-label: 11px;
+  --text-small: 12px;
+  --text-body: 13px;
+  --text-title: 15px;
+  --text-strip: 16px;
+  --text-estimate: 18px;
+  --text-counter-sm: 22px;
+  --text-verdict: 26px;
+  --text-hero: 44px;
+
+  /* radius */
+  --radius-chip: 5px;
+  --radius-seg: 8px;
+  --radius-track: 10px;
+  --radius-card: 12px;
+  --radius-viewer: 14px;
+  --radius-canvas: 16px;
+  --radius-drop: 20px;
+
+  /* motion */
+  --ease-out-quiet: cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+:root {
+  color-scheme: dark;
+  --rail-w: 64px;
+  --files-min: 228px;
+  --files-max: 248px;
+  --output-min: 300px;
+  --output-max: 336px;
+  --viewer-h: 330px;
+  --dur: 140ms;
+}
+
+html, body, #root { height: 100%; }
+body {
+  margin: 0;
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: var(--font-sans);
+  font-size: var(--text-body);
+  line-height: 1.5;
+  font-feature-settings: 'tnum' 1, 'cv11' 1;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;            /* desktop app feel; re-enable on values that should be copyable */
+}
+.selectable { user-select: text; }
+
+:focus-visible { outline: 2px solid var(--color-ivory); outline-offset: 2px; }
+
+.label-caps {
+  font-size: var(--text-label);
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0ms !important; animation-duration: 0ms !important; }
+}
+
+/* Light theme (Phase 6). Same token names, overridden. */
+[data-theme='light'] {
+  color-scheme: light;
+  --color-bg: #F4F2EE;
+  --color-canvas: #FFFFFF;
+  --color-raised: #F3F1EC;
+  --color-raised-2: #ECE9E2;
+  --color-selected: #E9E5DD;
+  --color-seg-on: #FFFFFF;
+  --color-hairline: #E7E3DB;
+  --color-line: #DCD7CD;
+  --color-line-strong: #C9C3B7;
+  --color-text: #141414;
+  --color-text-soft: #2C2F34;
+  --color-text-muted: #5E636B;
+  --color-text-faint: #6B7078;
+  --color-ivory: #141414;      /* primary becomes ink in light mode */
+  --color-ivory-ink: #EFEAE0;
+  --color-kbd-bg: #2C2C2C;
+  --color-kbd-ink: #CFC8BA;
+}

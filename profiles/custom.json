@@ -1,0 +1,95 @@
+{
+  "schema": 1,
+  "id": "custom",
+  "version": 1,
+  "enabled": true,
+  "pinned": false,
+  "platform": "Custom",
+  "placement": "Custom",
+  "name": "Custom",
+  "context_label": "Your settings",
+  "context": "organic",
+  "last_verified": "2026-11-23",
+  "sources": [],
+  "verification_notes": "Template used by the Custom option. The UI overrides aspect/dimensions/codec from user input. All values are app defaults.",
+  "verification_notes_short": null,
+  "verdict_hint": null,
+  "rules": {
+    "containers": {
+      "value": [
+        "mp4"
+      ],
+      "status": "recommended",
+      "source_type": "app_default",
+      "verified": true
+    },
+    "video_codecs": {
+      "value": [
+        "h264"
+      ],
+      "status": "recommended",
+      "source_type": "app_default",
+      "verified": true
+    },
+    "pixel_format": {
+      "value": [
+        "yuv420p"
+      ],
+      "status": "recommended",
+      "source_type": "app_default",
+      "verified": true
+    },
+    "scan": {
+      "value": "progressive",
+      "status": "recommended",
+      "source_type": "app_default",
+      "verified": true
+    },
+    "frame_rate": {
+      "value": {
+        "preserve_source": true,
+        "common": [],
+        "min": null,
+        "max": null
+      },
+      "status": "recommended",
+      "source_type": "app_default",
+      "verified": true
+    },
+    "faststart": {
+      "value": true,
+      "status": "recommended",
+      "source_type": "app_default",
+      "verified": true
+    },
+    "audio_codecs": {
+      "value": [
+        "aac"
+      ],
+      "status": "recommended",
+      "source_type": "app_default",
+      "verified": true
+    },
+    "audio_sample_rate": {
+      "value": [
+        44100,
+        48000
+      ],
+      "status": "recommended",
+      "source_type": "app_default",
+      "verified": true
+    },
+    "audio_channels": {
+      "value": [
+        1,
+        2
+      ],
+      "status": "recommended",
+      "source_type": "app_default",
+      "verified": true
+    }
+  },
+  "encoder_hints": {
+    "profile": "high"
+  }
+}

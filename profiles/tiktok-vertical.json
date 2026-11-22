@@ -1,0 +1,187 @@
+{
+  "schema": 1,
+  "id": "tiktok-vertical",
+  "version": 1,
+  "enabled": true,
+  "pinned": true,
+  "platform": "TikTok",
+  "placement": "Feed video (vertical)",
+  "name": "TikTok",
+  "context_label": "Organic · 9:16",
+  "context": "organic",
+  "last_verified": "2026-11-23",
+  "sources": [
+    {
+      "title": "TikTok Ads — video specifications (ads context, reference only)",
+      "url": "https://ads.tiktok.com/business/creativecenter/quicktok/online/Ad_format"
+    }
+  ],
+  "verification_notes": "TikTok does not publish a detailed technical spec for ordinary (organic) uploads. Values here are community conventions (source_type: community), so the app treats them as Warnings at most. Ads specs and Content Posting API limits are a different context and are deliberately NOT applied here. Third-party guides disagree on minimum resolution (540×960 vs 720×1280) and on file-size limits (vary by device/upload method) — left unknown.",
+  "verification_notes_short": "TikTok publishes no official spec for regular uploads. Checks use common conventions.",
+  "verdict_hint": null,
+  "rules": {
+    "aspect_ratios": {
+      "value": [
+        "9:16"
+      ],
+      "status": "recommended",
+      "source_type": "community",
+      "verified": true,
+      "note": "9:16 fills the screen; 16:9 and 1:1 are accepted but shown with bars."
+    },
+    "recommended_dimensions": {
+      "value": [
+        {
+          "aspect": "9:16",
+          "w": 1080,
+          "h": 1920
+        },
+        {
+          "aspect": "16:9",
+          "w": 1920,
+          "h": 1080
+        },
+        {
+          "aspect": "1:1",
+          "w": 1080,
+          "h": 1080
+        }
+      ],
+      "status": "recommended",
+      "source_type": "community",
+      "verified": true
+    },
+    "max_dimensions": {
+      "value": {
+        "short_side": 1080
+      },
+      "status": "recommended",
+      "source_type": "community",
+      "verified": true,
+      "note": "Guides report uploads above 1080p are compressed down; not an official statement."
+    },
+    "min_dimensions": {
+      "value": null,
+      "status": "unknown",
+      "source_type": "community",
+      "verified": true,
+      "note": "Sources disagree (540×960 vs 720×1280)."
+    },
+    "containers": {
+      "value": [
+        "mp4",
+        "mov"
+      ],
+      "status": "recommended",
+      "source_type": "community",
+      "verified": true
+    },
+    "video_codecs": {
+      "value": [
+        "h264"
+      ],
+      "status": "recommended",
+      "source_type": "community",
+      "verified": true
+    },
+    "pixel_format": {
+      "value": [
+        "yuv420p"
+      ],
+      "status": "recommended",
+      "source_type": "app_default",
+      "verified": true
+    },
+    "scan": {
+      "value": "progressive",
+      "status": "recommended",
+      "source_type": "app_default",
+      "verified": true
+    },
+    "frame_rate": {
+      "value": {
+        "preserve_source": true,
+        "common": [
+          24,
+          25,
+          30,
+          50,
+          60
+        ],
+        "min": null,
+        "max": 60
+      },
+      "status": "recommended",
+      "source_type": "community",
+      "verified": true,
+      "note": "30 fps is common; keep source rate."
+    },
+    "color_sdr": {
+      "value": {
+        "primaries": "bt709",
+        "transfer": "bt709",
+        "matrix": "bt709",
+        "range": "tv"
+      },
+      "status": "recommended",
+      "source_type": "app_default",
+      "verified": true
+    },
+    "hdr": {
+      "value": null,
+      "status": "unknown",
+      "source_type": "community",
+      "verified": true
+    },
+    "faststart": {
+      "value": true,
+      "status": "recommended",
+      "source_type": "app_default",
+      "verified": true
+    },
+    "audio_codecs": {
+      "value": [
+        "aac"
+      ],
+      "status": "recommended",
+      "source_type": "community",
+      "verified": true
+    },
+    "audio_sample_rate": {
+      "value": [
+        44100,
+        48000
+      ],
+      "status": "recommended",
+      "source_type": "app_default",
+      "verified": true
+    },
+    "audio_channels": {
+      "value": [
+        1,
+        2
+      ],
+      "status": "recommended",
+      "source_type": "app_default",
+      "verified": true
+    },
+    "max_file_size_mb": {
+      "value": null,
+      "status": "unknown",
+      "source_type": "community",
+      "verified": true,
+      "note": "Reported limits differ by device and upload method; not published for organic uploads."
+    },
+    "max_duration_s": {
+      "value": null,
+      "status": "unknown",
+      "source_type": "community",
+      "verified": true,
+      "note": "Upload length limits change often; not enforced."
+    }
+  },
+  "encoder_hints": {
+    "profile": "high",
+    "audio_sample_rate": 48000
+  }
+}

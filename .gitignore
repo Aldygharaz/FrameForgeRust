@@ -1,0 +1,21 @@
+# Rust
+**/target/
+
+# Node
+**/node_modules/
+**/dist/
+**/dist-ssr/
+
+# Project specifics (per GEMINI.md & PHASE-1.md)
+testdata/
+**/testdata/
+binaries/
+**/binaries/
+fixtures/
+**/fixtures/
+**/src/types/*.ts.bak
+old usang/
+
+# Tauri & logs
+**/gen/schemas
+*.log

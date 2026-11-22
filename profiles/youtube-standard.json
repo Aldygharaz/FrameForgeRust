@@ -1,0 +1,260 @@
+{
+  "schema": 1,
+  "id": "youtube-standard",
+  "version": 1,
+  "enabled": true,
+  "pinned": true,
+  "platform": "YouTube",
+  "placement": "Standard (landscape)",
+  "name": "YouTube",
+  "context_label": "Organic · 16:9",
+  "context": "organic",
+  "last_verified": "2026-11-23",
+  "sources": [
+    {
+      "title": "YouTube Help — Recommended upload encoding settings",
+      "url": "https://support.google.com/youtube/answer/1722171"
+    }
+  ],
+  "verification_notes": "Encoding values read from the official YouTube Help page on 2026-11-23. YouTube accepts almost anything, so every rule is 'recommended' — this profile should never produce 'Action needed' on its own.",
+  "verification_notes_short": null,
+  "verdict_hint": "A vertical video plays with side bars on desktop. Shorts may be the better fit.",
+  "rules": {
+    "aspect_ratios": {
+      "value": [
+        "16:9"
+      ],
+      "status": "recommended",
+      "source_type": "official",
+      "verified": true,
+      "note": "Standard aspect ratio on computers is 16:9; vertical and square are accepted and the player adapts."
+    },
+    "recommended_dimensions": {
+      "value": [
+        {
+          "aspect": "16:9",
+          "w": 1920,
+          "h": 1080
+        },
+        {
+          "aspect": "16:9",
+          "w": 2560,
+          "h": 1440
+        },
+        {
+          "aspect": "16:9",
+          "w": 3840,
+          "h": 2160
+        }
+      ],
+      "status": "recommended",
+      "source_type": "app_default",
+      "verified": true,
+      "note": "1080p is the app's default target; 1440p/2160p only when the source supports it."
+    },
+    "containers": {
+      "value": [
+        "mp4"
+      ],
+      "status": "recommended",
+      "source_type": "official",
+      "verified": true,
+      "note": "MP4, no edit lists, moov atom at the front."
+    },
+    "faststart": {
+      "value": true,
+      "status": "recommended",
+      "source_type": "official",
+      "verified": true,
+      "note": "moov atom at the front of the file (Fast Start)."
+    },
+    "video_codecs": {
+      "value": [
+        "h264"
+      ],
+      "status": "recommended",
+      "source_type": "official",
+      "verified": true,
+      "note": "Page lists H.264 settings; other codecs are accepted but not part of the recommendation."
+    },
+    "video_profile": {
+      "value": {
+        "h264": "high"
+      },
+      "status": "recommended",
+      "source_type": "official",
+      "verified": true
+    },
+    "pixel_format": {
+      "value": [
+        "yuv420p"
+      ],
+      "status": "recommended",
+      "source_type": "official",
+      "verified": true,
+      "note": "Chroma subsampling 4:2:0."
+    },
+    "scan": {
+      "value": "progressive",
+      "status": "recommended",
+      "source_type": "official",
+      "verified": true,
+      "note": "Deinterlace before uploading (e.g. 1080i60 → 1080p30)."
+    },
+    "frame_rate": {
+      "value": {
+        "preserve_source": true,
+        "common": [
+          24,
+          25,
+          30,
+          48,
+          50,
+          60
+        ],
+        "min": null,
+        "max": null
+      },
+      "status": "recommended",
+      "source_type": "official",
+      "verified": true,
+      "note": "Encode at the frame rate it was recorded; other rates also accepted."
+    },
+    "color_sdr": {
+      "value": {
+        "primaries": "bt709",
+        "transfer": "bt709",
+        "matrix": "bt709",
+        "range": "tv"
+      },
+      "status": "recommended",
+      "source_type": "official",
+      "verified": true,
+      "note": "Unspecified values are assumed BT.709; full range is converted to limited."
+    },
+    "hdr": {
+      "value": "supported",
+      "status": "optional",
+      "source_type": "official",
+      "verified": true,
+      "note": "HDR details are in a separate YouTube article — not re-verified here."
+    },
+    "video_bitrate_kbps": {
+      "value": {
+        "sdr": {
+          "360": {
+            "std": 1000,
+            "high": 1500
+          },
+          "480": {
+            "std": 2500,
+            "high": 4000
+          },
+          "720": {
+            "std": 5000,
+            "high": 7500
+          },
+          "1080": {
+            "std": 8000,
+            "high": 12000
+          },
+          "1440": {
+            "std": 16000,
+            "high": 24000
+          },
+          "2160": {
+            "std": [
+              35000,
+              45000
+            ],
+            "high": [
+              53000,
+              68000
+            ]
+          }
+        },
+        "hdr": {
+          "720": {
+            "std": 6500,
+            "high": 9500
+          },
+          "1080": {
+            "std": 10000,
+            "high": 15000
+          },
+          "1440": {
+            "std": 20000,
+            "high": 30000
+          },
+          "2160": {
+            "std": [
+              44000,
+              56000
+            ],
+            "high": [
+              66000,
+              85000
+            ]
+          }
+        }
+      },
+      "status": "recommended",
+      "source_type": "official",
+      "verified": true,
+      "note": "Recommended upload bitrates. YouTube says no bitrate limit is required — these are targets, not caps."
+    },
+    "audio_codecs": {
+      "value": [
+        "aac",
+        "opus"
+      ],
+      "status": "recommended",
+      "source_type": "official",
+      "verified": true,
+      "note": "AAC-LC, Opus (or Eclipsa Audio)."
+    },
+    "audio_sample_rate": {
+      "value": [
+        48000
+      ],
+      "status": "recommended",
+      "source_type": "official",
+      "verified": true
+    },
+    "audio_channels": {
+      "value": [
+        1,
+        2,
+        6
+      ],
+      "status": "recommended",
+      "source_type": "official",
+      "verified": true,
+      "note": "Stereo, or Stereo + 5.1."
+    },
+    "audio_bitrate_kbps": {
+      "value": {
+        "mono": 128,
+        "stereo": 384,
+        "5.1": 512
+      },
+      "status": "recommended",
+      "source_type": "official",
+      "verified": true
+    },
+    "max_file_size_mb": {
+      "value": null,
+      "status": "unknown",
+      "source_type": "official",
+      "verified": true,
+      "note": "Not part of the encoding-settings page."
+    }
+  },
+  "encoder_hints": {
+    "closed_gop": true,
+    "gop_seconds": 0.5,
+    "bframes": 2,
+    "profile": "high",
+    "audio_sample_rate": 48000
+  }
+}

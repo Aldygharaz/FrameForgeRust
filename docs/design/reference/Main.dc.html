@@ -1,0 +1,530 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>FrameForge — Check</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&amp;family=Inter+Tight:wght@300;400;500&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0A0B0D}
+a{color:#EFEAE0}a:hover{color:#FFFFFF}
+button{font-family:inherit}
+input[type=range]{accent-color:#EFEAE0}
+</style>
+</helmet>
+<div style="min-height: 860px; background: #0A0B0D; color: #ECEDEE; font-family: Inter, system-ui, sans-serif; font-size: 13px; line-height: 1.5; display: flex; position: relative; font-feature-settings: 'tnum' 1, 'cv11' 1">
+
+  <!-- Rail -->
+  <nav aria-label="Main navigation" style="width: 64px; flex: 0 0 64px; display: flex; flex-direction: column; align-items: center; padding: 20px 0 16px; gap: 6px">
+    <div style="width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; margin-bottom: 22px">
+      <svg width="20" height="20" viewBox="0 0 24 24" role="img" aria-label="FrameForge"><path d="M3 8V3h5M16 3h5v5M21 16v5h-5M8 21H3v-5" fill="none" stroke="#C9A96E" stroke-width="1.6" stroke-linecap="round"></path><rect x="9" y="9" width="6" height="6" rx="1" fill="#C9A96E"></rect></svg>
+    </div>
+    <button aria-label="Check" title="Check" style="width: 44px; height: 44px; border: 0; border-radius: 12px; background: #17191D; color: #EFEAE0; display: flex; align-items: center; justify-content: center; cursor: pointer">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2"></path><path d="M17 3h2a2 2 0 0 1 2 2v2"></path><path d="M21 17v2a2 2 0 0 1-2 2h-2"></path><path d="M7 21H5a2 2 0 0 1-2-2v-2"></path><circle cx="12" cy="12" r="3"></circle></svg>
+    </button>
+    <a href="Queue.dc.html" aria-label="Queue, 1 running" title="Queue" style="position: relative; width: 44px; height: 44px; border-radius: 12px; color: #7D848E; display: flex; align-items: center; justify-content: center">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"></path></svg>
+      <span style="position: absolute; right: 9px; top: 9px; width: 6px; height: 6px; border-radius: 3px; background: #C9A96E"></span>
+    </a>
+    <button aria-label="Profiles" title="Profiles" style="width: 44px; height: 44px; border: 0; border-radius: 12px; background: transparent; color: #7D848E; display: flex; align-items: center; justify-content: center; cursor: pointer">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 2 9 5-9 5-9-5 9-5Z"></path><path d="m3 12 9 5 9-5"></path><path d="m3 17 9 5 9-5"></path></svg>
+    </button>
+    <div style="flex: 1"></div>
+    <button aria-label="Settings" title="Settings" style="width: 44px; height: 44px; border: 0; border-radius: 12px; background: transparent; color: #7D848E; display: flex; align-items: center; justify-content: center; cursor: pointer">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"></path></svg>
+    </button>
+    <button aria-label="About" title="About" style="width: 44px; height: 44px; border: 0; border-radius: 12px; background: transparent; color: #7D848E; display: flex; align-items: center; justify-content: center; cursor: pointer">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><path d="M12 16v-4M12 8h.01"></path></svg>
+    </button>
+  </nav>
+
+  <div style="flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: wrap; align-items: stretch; background: #0F1114; border-radius: 16px 0 0 16px; border-left: 1px solid #1B1E23">
+
+    <!-- Files -->
+    <section aria-label="Videos" style="flex: 1 0 228px; max-width: 248px; padding: 24px 14px 16px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px; border-right: 1px solid #1B1E23">
+      <div style="display: flex; align-items: center; justify-content: space-between; padding: 0 8px 14px">
+        <span style="font-size: 11px; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; color: #8D939C">Videos · 3</span>
+        <button aria-label="Add videos" title="Add videos" style="width: 28px; height: 28px; border-radius: 8px; border: 0; background: #17191D; color: #ECEDEE; display: flex; align-items: center; justify-content: center; cursor: pointer">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>
+        </button>
+      </div>
+
+      <button style="text-align: left; display: flex; align-items: center; gap: 12px; padding: 10px; border-radius: 12px; border: 0; background: #17191D; color: #ECEDEE; cursor: pointer">
+        <span style="width: 27px; height: 48px; flex: 0 0 27px; border-radius: 5px; background: radial-gradient(circle at 30% 25%, rgba(255,190,110,.6), transparent 30%), radial-gradient(ellipse at 50% 80%, #4a3527, transparent 55%), linear-gradient(180deg,#2a1d16,#120d0b)"></span>
+        <span style="display: flex; flex-direction: column; gap: 2px; min-width: 0">
+          <span style="font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">review_kopi_malam</span>
+          <span style="font-size: 12px; color: #8D939C">0:58 · 148.6 MB</span>
+        </span>
+      </button>
+
+      <button style="text-align: left; display: flex; align-items: center; gap: 12px; padding: 10px; border-radius: 12px; border: 0; background: transparent; color: #ECEDEE; cursor: pointer">
+        <span style="width: 48px; height: 27px; flex: 0 0 48px; border-radius: 5px; background: linear-gradient(135deg,#1d3346,#0f1a24 60%,#26323c)"></span>
+        <span style="display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1">
+          <span style="font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">unboxing_4k</span>
+          <span style="height: 2px; border-radius: 1px; background: #23272D; overflow: hidden"><span style="display: block; width: 50%; height: 100%; background: #8D939C"></span></span>
+          <span style="font-size: 12px; color: #8D939C">Scanning · 3 of 6</span>
+        </span>
+      </button>
+
+      <button style="text-align: left; display: flex; align-items: center; gap: 12px; padding: 10px; border-radius: 12px; border: 0; background: transparent; color: #ECEDEE; cursor: pointer">
+        <span style="width: 48px; height: 27px; flex: 0 0 48px; border-radius: 5px; border: 1px solid #2A2E35; box-sizing: border-box"></span>
+        <span style="display: flex; flex-direction: column; gap: 2px; min-width: 0">
+          <span style="font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #8D939C">notes.mp4</span>
+          <span style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: #E5675A"><span style="width: 6px; height: 6px; border-radius: 3px; background: #E5675A"></span>Not a video file</span>
+        </span>
+      </button>
+
+      <div style="flex: 1"></div>
+      <div style="display: flex; flex-direction: column; gap: 2px; padding: 0 8px">
+        <span style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: #8D939C"><span style="width: 6px; height: 6px; border-radius: 3px; background: #5DB88A"></span>FFmpeg 7.1 ready</span>
+        <span style="font-size: 12px; color: #7D848E; padding-left: 14px">Processed on this PC only</span>
+      </div>
+    </section>
+
+    <!-- Center -->
+    <main style="flex: 999 1 540px; min-width: 0; padding: 24px 32px 28px; box-sizing: border-box; display: flex; flex-direction: column; gap: 22px">
+
+      <div style="display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap">
+        <h1 style="margin: 0; font-size: 15px; font-weight: 500">review_kopi_malam.mp4</h1>
+        <div style="display: flex; padding: 3px; border-radius: 9px; background: #15181C" role="group" aria-label="Zoom">
+          <button onClick="{{zoomFit}}" aria-pressed="{{fitOn}}" style="{{fitStyle}}">Fit</button>
+          <button onClick="{{zoomFull}}" aria-pressed="{{fullOn}}" style="{{fullStyle}}">100%</button>
+        </div>
+      </div>
+
+      <!-- Viewer -->
+      <div style="position: relative; height: 330px; border-radius: 14px; background: #060708; overflow: hidden; display: flex; align-items: center; justify-content: center">
+        <div style="position: relative; height: 100%; aspect-ratio: 9 / 16; overflow: hidden; transform: scale({{zoomScale}}); transition: transform 160ms ease-out">
+          <div style="position: absolute; inset: 0; background: {{frameBg}}; filter: brightness(0.9)">
+            <div style="position: absolute; left: 32%; right: 32%; bottom: 20%; height: 20%; border-radius: 6px 6px 18px 18px; background: linear-gradient(180deg,#e9e2d6,#b9ae9e)"></div>
+            <div style="position: absolute; left: 33%; right: 33%; bottom: 37%; height: 5%; border-radius: 50%; background: radial-gradient(ellipse,#5a3a22,#2e1d12)"></div>
+            <div style="position: absolute; inset: 0; background-image: radial-gradient(rgba(255,255,255,.16) 1px, transparent 1.2px), radial-gradient(rgba(0,0,0,.35) 1px, transparent 1.2px); background-size: 3px 3px, 4px 4px; background-position: 0 0, 1px 2px; opacity: 0.9"></div>
+          </div>
+          <sc-if value="{{showSplit}}" hint-placeholder-val="{{ false }}">
+            <div style="position: absolute; inset: 0; background: {{frameBg}}; filter: contrast(1.05) saturate(1.06); clip-path: inset(0 0 0 {{splitPct}})">
+              <div style="position: absolute; left: 32%; right: 32%; bottom: 20%; height: 20%; border-radius: 6px 6px 18px 18px; background: linear-gradient(180deg,#efe8dc,#bfb3a2)"></div>
+              <div style="position: absolute; left: 33%; right: 33%; bottom: 37%; height: 5%; border-radius: 50%; background: radial-gradient(ellipse,#5e3c23,#2e1d12)"></div>
+              <div style="position: absolute; inset: 0; background-image: radial-gradient(rgba(255,255,255,.10) 1px, transparent 1.2px); background-size: 4px 4px; opacity: 0.35"></div>
+            </div>
+            <div style="position: absolute; top: 0; bottom: 0; left: {{splitPct}}; width: 1px; background: #EFEAE0"></div>
+            <div style="position: absolute; top: 50%; left: {{splitPct}}; width: 26px; height: 26px; margin: -13px 0 0 -13px; border-radius: 13px; background: #EFEAE0; display: flex; align-items: center; justify-content: center">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#121212" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6-6 6 6 6M15 6l6 6-6 6"></path></svg>
+            </div>
+          </sc-if>
+        </div>
+
+        <span style="position: absolute; left: 16px; top: 16px; width: 14px; height: 14px; border-left: 1px solid #4A4F57; border-top: 1px solid #4A4F57"></span>
+        <span style="position: absolute; right: 16px; top: 16px; width: 14px; height: 14px; border-right: 1px solid #4A4F57; border-top: 1px solid #4A4F57"></span>
+        <span style="position: absolute; left: 16px; bottom: 16px; width: 14px; height: 14px; border-left: 1px solid #4A4F57; border-bottom: 1px solid #4A4F57"></span>
+        <span style="position: absolute; right: 16px; bottom: 16px; width: 14px; height: 14px; border-right: 1px solid #4A4F57; border-bottom: 1px solid #4A4F57"></span>
+
+        <span style="position: absolute; left: 40px; top: 18px; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: #8D939C">{{leftLabel}}</span>
+        <sc-if value="{{showSplit}}" hint-placeholder-val="{{ false }}">
+          <span style="position: absolute; right: 40px; top: 18px; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: #EFEAE0">{{afterLabel}}</span>
+        </sc-if>
+        <span style="position: absolute; left: 40px; bottom: 18px; font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #8D939C">{{frameTime}}</span>
+
+        <div style="position: absolute; right: 40px; bottom: 14px; display: flex; gap: 5px; padding: 5px; border-radius: 10px; background: rgba(10,11,13,.72)">
+          <sc-for list="{{frames}}" as="f" hint-placeholder-count="6">
+            <button aria-label="{{f.label}}" title="{{f.label}}" onClick="{{f.pick}}" style="{{f.style}}">
+              <sc-if value="{{f.dot}}" hint-placeholder-val="{{ false }}"><span style="position: absolute; left: 50%; bottom: -5px; width: 3px; height: 3px; margin-left: -1.5px; border-radius: 2px; background: #EFEAE0"></span></sc-if>
+            </button>
+          </sc-for>
+        </div>
+      </div>
+
+      <sc-if value="{{showSplit}}" hint-placeholder-val="{{ false }}">
+        <label style="display: flex; align-items: center; gap: 14px; margin-top: -8px; color: #8D939C; font-size: 12px">Compare
+          <input type="range" min="0" max="100" value="{{split}}" onChange="{{onSplit}}" style="flex: 1">
+        </label>
+      </sc-if>
+
+      <!-- Spec strip -->
+      <div style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); border-top: 1px solid #1B1E23; border-bottom: 1px solid #1B1E23">
+        <sc-for list="{{strip}}" as="m" hint-placeholder-count="6">
+          <div style="{{m.style}}">
+            <span style="font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: #8D939C">{{m.k}}</span>
+            <span style="font-family: 'Inter Tight', Inter, sans-serif; font-size: 16px; font-weight: 400; letter-spacing: -0.01em; white-space: nowrap">{{m.v}}</span>
+            <span style="font-size: 12px; color: #8D939C; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{m.sub}}</span>
+          </div>
+        </sc-for>
+      </div>
+
+      <!-- Verdict -->
+      <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; flex-wrap: wrap">
+        <div style="display: flex; flex-direction: column; gap: 6px; max-width: 520px">
+          <span style="font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: #8D939C">For {{p.name}}</span>
+          <h2 style="margin: 0; font-family: 'Inter Tight', Inter, sans-serif; font-size: 26px; font-weight: 400; letter-spacing: -0.02em">{{p.headline}}</h2>
+          <p style="margin: 0; color: #8D939C">{{p.sub}}</p>
+        </div>
+        <div style="display: flex; gap: 28px">
+          <div style="display: flex; flex-direction: column; align-items: flex-end"><span style="font-family: 'Inter Tight', Inter, sans-serif; font-size: 26px; font-weight: 300; color: #5DB88A">{{p.pass}}</span><span style="font-size: 12px; color: #8D939C">passed</span></div>
+          <div style="display: flex; flex-direction: column; align-items: flex-end"><span style="font-family: 'Inter Tight', Inter, sans-serif; font-size: 26px; font-weight: 300; color: #E2A64F">{{p.noteCount}}</span><span style="font-size: 12px; color: #8D939C">notes</span></div>
+          <div style="display: flex; flex-direction: column; align-items: flex-end"><span style="font-family: 'Inter Tight', Inter, sans-serif; font-size: 26px; font-weight: 300; color: #ECEDEE">0</span><span style="font-size: 12px; color: #8D939C">required</span></div>
+        </div>
+      </div>
+
+      <!-- Tabs -->
+      <div role="tablist" style="display: flex; gap: 22px; border-bottom: 1px solid #1B1E23; margin-top: -4px">
+        <sc-for list="{{tabs}}" as="t" hint-placeholder-count="2">
+          <button role="tab" aria-selected="{{t.selected}}" onClick="{{t.pick}}" style="{{t.style}}">{{t.label}}</button>
+        </sc-for>
+      </div>
+
+      <sc-if value="{{isSummary}}" hint-placeholder-val="{{ true }}">
+        <div style="display: flex; flex-direction: column; gap: 22px; margin-top: -8px">
+          <div style="display: flex; flex-direction: column">
+            <sc-for list="{{p.notes}}" as="n" hint-placeholder-count="2">
+              <div style="display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 4px 12px; padding: 14px 0; border-bottom: 1px solid #1B1E23">
+                <span style="width: 6px; height: 6px; margin-top: 7px; border-radius: 3px; background: #E2A64F"></span>
+                <span style="font-weight: 500">{{n.title}}</span>
+                <span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #8D939C; white-space: nowrap">{{n.compare}}</span>
+                <span></span>
+                <span style="color: #8D939C">{{n.desc}}</span>
+                <span style="font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: #8D939C; text-align: right; white-space: nowrap">{{n.src}}</span>
+              </div>
+            </sc-for>
+            <div style="display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 4px 12px; padding: 14px 0; border-bottom: 1px solid #1B1E23">
+              <span style="width: 6px; height: 6px; margin-top: 7px; border-radius: 3px; border: 1px solid #8D939C; box-sizing: border-box"></span>
+              <span style="font-weight: 500">Light noise in dark scenes</span>
+              <button onClick="{{jumpNoise}}" style="background: transparent; border: 0; padding: 0; font-size: 12px; color: #EFEAE0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: #4A4F57">Seen in 4 of 6 samples</button>
+              <span></span>
+              <span style="color: #8D939C">Visual check, not a platform rule. Clean up on Low is usually enough, if you want it.</span>
+              <span style="font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: #8D939C; text-align: right; white-space: nowrap">Medium confidence</span>
+            </div>
+          </div>
+
+          <div style="display: flex; flex-direction: column; gap: 10px">
+            <button onClick="{{togglePassed}}" aria-expanded="{{passedOpen}}" style="align-self: flex-start; display: flex; align-items: center; gap: 8px; background: transparent; border: 0; padding: 0; color: #ECEDEE; font-size: 13px; cursor: pointer">
+              <span style="width: 6px; height: 6px; border-radius: 3px; background: #5DB88A"></span>{{p.pass}} checks passed
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#8D939C" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="{{chevron}}"></path></svg>
+            </button>
+            <sc-if value="{{passedOpen}}" hint-placeholder-val="{{ false }}">
+              <div style="display: flex; flex-wrap: wrap; gap: 6px">
+                <sc-for list="{{p.passed}}" as="pc" hint-placeholder-count="8">
+                  <span style="display: inline-flex; gap: 8px; align-items: baseline; padding: 6px 10px; border-radius: 8px; background: #15181C; font-size: 12px"><span style="color: #8D939C">{{pc.k}}</span><span style="font-family: 'JetBrains Mono', monospace">{{pc.v}}</span></span>
+                </sc-for>
+              </div>
+            </sc-if>
+            <span style="font-size: 12px; color: #8D939C">{{p.unpublished}}</span>
+          </div>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{isSpecs}}" hint-placeholder-val="{{ false }}">
+        <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 40px; margin-top: -6px">
+          <sc-for list="{{specs}}" as="g" hint-placeholder-count="4">
+            <div style="display: flex; flex-direction: column">
+              <span style="font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: #8D939C; padding-bottom: 6px">{{g.title}}</span>
+              <sc-for list="{{g.rows}}" as="kv" hint-placeholder-count="4">
+                <div style="display: flex; justify-content: space-between; gap: 16px; padding: 7px 0; border-bottom: 1px solid #1B1E23">
+                  <span style="color: #8D939C">{{kv.k}}</span>
+                  <span style="{{kv.style}}">{{kv.v}}</span>
+                </div>
+              </sc-for>
+            </div>
+          </sc-for>
+        </div>
+      </sc-if>
+    </main>
+
+    <!-- Output -->
+    <aside aria-label="Output settings" style="flex: 1 0 300px; max-width: 336px; padding: 24px 24px 20px; box-sizing: border-box; display: flex; flex-direction: column; gap: 22px; border-left: 1px solid #1B1E23">
+
+      <div style="display: flex; flex-direction: column; gap: 8px">
+        <div style="display: flex; justify-content: space-between; align-items: baseline">
+          <span style="font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: #8D939C">Destination</span>
+          <button style="background: transparent; border: 0; padding: 0; font-size: 12px; color: #8D939C; cursor: pointer">All profiles</button>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 2px" role="radiogroup" aria-label="Destination">
+          <sc-for list="{{dests}}" as="d" hint-placeholder-count="4">
+            <button role="radio" aria-checked="{{d.selected}}" onClick="{{d.pick}}" style="{{d.style}}">
+              <span style="display: flex; flex-direction: column; gap: 1px; min-width: 0">
+                <span style="font-weight: 500">{{d.name}}</span>
+                <span style="font-size: 12px; color: #8D939C">{{d.ctx}}</span>
+              </span>
+              <span style="display: inline-flex; align-items: center; gap: 7px; font-size: 12px; color: #C7CBD1; white-space: nowrap"><span style="{{d.dot}}"></span>{{d.status}}</span>
+            </button>
+          </sc-for>
+        </div>
+      </div>
+
+      <div style="display: flex; flex-direction: column; gap: 8px">
+        <span style="font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: #8D939C">Action</span>
+        <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 3px; border-radius: 10px; background: #15181C">
+          <sc-for list="{{actions}}" as="a" hint-placeholder-count="3">
+            <button onClick="{{a.pick}}" aria-pressed="{{a.selected}}" style="{{a.style}}">{{a.label}}</button>
+          </sc-for>
+        </div>
+        <span style="font-size: 12px; color: #8D939C">{{actionHint}}</span>
+      </div>
+
+      <sc-if value="{{notAnalyze}}" hint-placeholder-val="{{ true }}">
+        <div style="display: flex; flex-direction: column; gap: 8px">
+          <div style="display: flex; justify-content: space-between; align-items: baseline">
+            <span style="font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: #8D939C">Canvas</span>
+            <span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #8D939C">{{sizeText}}</span>
+          </div>
+          <div style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px">
+            <sc-for list="{{canvases}}" as="c" hint-placeholder-count="6">
+              <button onClick="{{c.pick}}" aria-pressed="{{c.selected}}" aria-label="{{c.aria}}" title="{{c.aria}}" style="{{c.style}}">
+                <span style="{{c.glyph}}"></span>
+                <span style="font-size: 11px">{{c.label}}</span>
+              </button>
+            </sc-for>
+          </div>
+          <sc-if value="{{showFit}}" hint-placeholder-val="{{ false }}">
+            <span style="font-size: 12px; color: #8D939C">Different shape from the source — the frame is kept whole with bars (Fit). Never stretched.</span>
+          </sc-if>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{isEnhance}}" hint-placeholder-val="{{ false }}">
+        <div style="display: flex; flex-direction: column; gap: 8px">
+          <div style="display: flex; justify-content: space-between; align-items: baseline">
+            <span style="font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: #8D939C">Clean up</span>
+            <span style="font-size: 12px; color: #8D939C">deblock · denoise · sharpen</span>
+          </div>
+          <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 3px; border-radius: 10px; background: #15181C">
+            <sc-for list="{{strengths}}" as="s" hint-placeholder-count="3">
+              <button onClick="{{s.pick}}" aria-pressed="{{s.selected}}" style="{{s.style}}">{{s.label}}</button>
+            </sc-for>
+          </div>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{notAnalyze}}" hint-placeholder-val="{{ true }}">
+        <div style="display: flex; flex-direction: column; gap: 10px; padding: 16px; border-radius: 12px; background: #15181C">
+          <span style="font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: #8D939C">What will happen</span>
+          <sc-for list="{{plan}}" as="pl" hint-placeholder-count="3">
+            <div style="display: flex; gap: 10px; align-items: baseline">
+              <span style="width: 4px; height: 4px; flex: 0 0 4px; margin-top: 8px; border-radius: 2px; background: #C9A96E"></span>
+              <span>{{pl.t}}</span>
+            </div>
+          </sc-for>
+          <div style="display: flex; flex-direction: column; gap: 6px; padding-top: 12px; margin-top: 2px; border-top: 1px solid #23272D">
+            <div style="display: flex; justify-content: space-between; align-items: baseline">
+              <span style="font-size: 12px; color: #8D939C">Estimated size</span>
+              <span style="font-family: 'Inter Tight', Inter, sans-serif; font-size: 18px; font-weight: 400">{{estText}}</span>
+            </div>
+            <span style="font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #8D939C; word-break: break-all">{{outName}}</span>
+          </div>
+        </div>
+      </sc-if>
+
+      <div style="flex: 1"></div>
+
+      <sc-if value="{{notAnalyze}}" hint-placeholder-val="{{ true }}">
+        <div style="display: flex; flex-direction: column; gap: 10px">
+          <sc-if value="{{needPreview}}" hint-placeholder-val="{{ false }}">
+            <span style="font-size: 12px; color: #E2A64F">Preview first — enhancement must be checked on real frames.</span>
+          </sc-if>
+          <button onClick="{{doExport}}" disabled="{{needPreview}}" style="{{exportStyle}}">
+            <span>Export</span>
+            <span style="{{kbdStyle}}">Ctrl ⏎</span>
+          </button>
+          <button onClick="{{doPreview}}" style="height: 40px; border-radius: 12px; border: 1px solid #23272D; background: transparent; color: #ECEDEE; font-size: 13px; cursor: pointer">{{previewLabel}}</button>
+          <span style="font-size: 12px; color: #8D939C; text-align: center">Saved to Videos\FrameForge · your original is never touched</span>
+        </div>
+      </sc-if>
+      <sc-if value="{{isAnalyze}}" hint-placeholder-val="{{ false }}">
+        <button style="height: 48px; border-radius: 12px; border: 0; background: #EFEAE0; color: #121212; font-size: 14px; font-weight: 500; cursor: pointer">Save report</button>
+      </sc-if>
+    </aside>
+  </div>
+
+  <sc-if value="{{toast}}" hint-placeholder-val="{{ false }}">
+    <div role="status" style="position: absolute; left: 50%; bottom: 28px; transform: translateX(-50%); display: flex; align-items: center; gap: 16px; padding: 12px 16px; border-radius: 12px; background: #EFEAE0; color: #121212; font-size: 13px">
+      <span>Added to queue</span>
+      <a href="Queue.dc.html" style="color: #121212; font-weight: 600; text-decoration: underline; text-underline-offset: 3px">View</a>
+    </div>
+  </sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1360,"height":860}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { tab: 'summary', split: 50, action: 'optimize', canvas: 'keep', strength: 'low', preview: false, frame: 1, passedOpen: false, toast: false, dest: 'reels', zoom: 'fit' };
+  }
+  renderVals() {
+    var s = this.state;
+    var self = this;
+    var scenes = [
+      'radial-gradient(circle at 30% 22%, rgba(255,190,110,.55), transparent 22%), radial-gradient(circle at 74% 16%, rgba(255,150,80,.35), transparent 15%), radial-gradient(ellipse at 50% 80%, #3e2c20 0, transparent 50%), linear-gradient(180deg,#2a1d16 0%,#1a1310 55%,#120d0b 100%)',
+      'radial-gradient(circle at 22% 30%, rgba(255,200,120,.5), transparent 20%), radial-gradient(circle at 80% 26%, rgba(255,140,70,.4), transparent 14%), radial-gradient(ellipse at 50% 82%, #45311f 0, transparent 52%), linear-gradient(180deg,#2c1f17 0%,#1b1410 55%,#110c0a 100%)',
+      'radial-gradient(circle at 40% 18%, rgba(255,210,140,.45), transparent 24%), radial-gradient(circle at 66% 30%, rgba(255,160,90,.3), transparent 16%), radial-gradient(ellipse at 50% 80%, #3a2a1e 0, transparent 48%), linear-gradient(180deg,#261b15 0%,#17110e 55%,#0f0b09 100%)',
+      'radial-gradient(circle at 18% 20%, rgba(255,180,100,.5), transparent 18%), radial-gradient(circle at 70% 12%, rgba(255,170,90,.45), transparent 18%), radial-gradient(ellipse at 50% 80%, #4a3424 0, transparent 50%), linear-gradient(180deg,#2e2018 0%,#1c1511 55%,#120d0b 100%)',
+      'radial-gradient(circle at 34% 26%, rgba(255,195,115,.4), transparent 20%), radial-gradient(circle at 78% 20%, rgba(255,150,80,.3), transparent 14%), radial-gradient(ellipse at 50% 80%, #34261c 0, transparent 46%), linear-gradient(180deg,#221812 0%,#150f0c 55%,#0d0908 100%)',
+      'radial-gradient(circle at 26% 24%, rgba(255,205,130,.55), transparent 22%), radial-gradient(circle at 76% 22%, rgba(255,145,75,.38), transparent 15%), radial-gradient(ellipse at 50% 80%, #402e21 0, transparent 50%), linear-gradient(180deg,#2b1e16 0%,#1a1310 55%,#110c0a 100%)'
+    ];
+    var times = ['0:04', '0:13', '0:23', '0:32', '0:41', '0:51'];
+    var pf = { 0: true, 1: true, 3: true, 5: true };
+    var frames = scenes.map(function (bg, i) {
+      var sel = s.frame === i;
+      return {
+        label: 'Sample ' + (i + 1) + ' at ' + times[i],
+        dot: s.preview && !!pf[i],
+        pick: function () { self.setState({ frame: i }); },
+        style: 'position: relative; width: 20px; height: 34px; padding: 0; border-radius: 4px; cursor: pointer; background: ' + bg + '; border: 0; outline: ' + (sel ? '1.5px solid #EFEAE0' : 'none') + '; outline-offset: 1px; opacity: ' + (sel ? '1' : '0.65') + ';'
+      };
+    });
+    var showSplit = s.preview && s.action !== 'analyze';
+
+    var stripData = [
+      ['Resolution', '1080 × 1920', 'Vertical'],
+      ['Aspect', '9:16', 'Square pixels'],
+      ['Frame rate', '25 fps', 'Constant'],
+      ['Video', 'H.264', 'High · 20.1 Mbps'],
+      ['Audio', 'AAC', '44.1 kHz · Stereo'],
+      ['Color', 'SDR', 'BT.709 · 8-bit']
+    ];
+    var strip = stripData.map(function (m, i) {
+      return { k: m[0], v: m[1], sub: m[2],
+        style: 'display: flex; flex-direction: column; gap: 3px; padding: 14px 16px; min-width: 0;' + (i > 0 ? ' border-left: 1px solid #1B1E23;' : ' padding-left: 0;') };
+    });
+
+    var fs = { title: 'Fast start is off', compare: 'moov at end', desc: 'Playback can start late. Fixed with a remux — no re-encode.', src: 'App standard' };
+    var a48 = { title: 'Audio is 44.1 kHz', compare: '44.1 → 48 kHz', desc: 'YouTube recommends 48 kHz. Fine to keep; change it in Advanced.', src: 'Official' };
+    var basePassed = [['Codec', 'H.264'], ['Container', 'MP4'], ['Pixels', 'yuv420p'], ['Scan', 'Progressive'], ['Audio codec', 'AAC'], ['Color', 'BT.709']];
+    var mk = function (arr) { return arr.map(function (x) { return { k: x[0], v: x[1] }; }); };
+    var profiles = {
+      reels: { name: 'Instagram Reels', ctx: 'Organic · 9:16', id: 'instagram-reels', headline: 'Ready to upload, with 2 notes.', sub: 'Nothing is required. Both notes are suggestions.', pass: 8, status: '2 notes', tone: 'warn',
+        notes: [{ title: 'Frame rate is below the suggestion', compare: '25 → ≥ 30 fps', desc: 'Instagram suggests at least 30 fps. FrameForge never changes fps on its own.', src: 'Official' }, fs],
+        passed: mk([['Aspect range', '9:16'], ['Resolution', '≥ 720 px']].concat(basePassed)),
+        unpublished: 'Not published by Instagram, so not checked: file size limit, HDR rules.' },
+      tiktok: { name: 'TikTok', ctx: 'Organic · 9:16', id: 'tiktok-vertical', headline: 'Ready to upload, with 1 note.', sub: 'TikTok publishes no official spec for regular uploads. Checks use common conventions.', pass: 9, status: '1 note', tone: 'warn',
+        notes: [fs],
+        passed: mk([['Aspect', '9:16'], ['Resolution', '1080 × 1920'], ['Frame rate', '25 fps']].concat(basePassed)),
+        unpublished: 'Not published for regular uploads: file size limit, length limit, minimum resolution.' },
+      shorts: { name: 'YouTube Shorts', ctx: 'Organic · 9:16', id: 'youtube-shorts', headline: 'Ready to upload, with 2 notes.', sub: 'Nothing is required. Both notes are suggestions.', pass: 8, status: '2 notes', tone: 'warn',
+        notes: [fs, a48],
+        passed: mk([['Aspect', '9:16'], ['Frame rate', 'as recorded']].concat(basePassed)),
+        unpublished: 'Shorts length limit not re-verified this round, so it can only be a note.' },
+      youtube: { name: 'YouTube', ctx: 'Organic · 16:9', id: 'youtube-standard', headline: 'Uploadable, with 3 notes.', sub: 'A vertical video plays with side bars on desktop. Shorts may be the better fit.', pass: 7, status: '3 notes', tone: 'warn',
+        notes: [{ title: 'Vertical on a 16:9 player', compare: '9:16 vs 16:9', desc: 'Accepted, but shown with bars on computers.', src: 'Official' }, fs, a48],
+        passed: mk([['Frame rate', 'as recorded']].concat(basePassed)),
+        unpublished: 'Not part of YouTube’s published settings: file size limit.' }
+    };
+    var p = profiles[s.dest];
+    p.noteCount = p.notes.length;
+    var dests = ['reels', 'tiktok', 'shorts', 'youtube'].map(function (k) {
+      var x = profiles[k];
+      var sel = s.dest === k;
+      return { name: x.name, ctx: x.ctx, status: x.status, selected: sel ? 'true' : 'false',
+        pick: function () { self.setState({ dest: k, passedOpen: false, toast: false }); },
+        dot: 'width: 6px; height: 6px; border-radius: 3px; background: ' + (x.notes.length >= 3 ? '#E2A64F' : '#E2A64F') + '; opacity: ' + (x.notes.length === 1 ? '0.7' : '1') + ';',
+        style: 'display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border-radius: 10px; border: 1px solid ' + (sel ? '#3A3F47' : 'transparent') + '; background: ' + (sel ? '#1C1F24' : 'transparent') + '; color: #ECEDEE; text-align: left; cursor: pointer; font-size: 13px;' };
+    });
+
+    var tabs = [['summary', 'Summary'], ['specs', 'Full specs']].map(function (t) {
+      var sel = s.tab === t[0];
+      return { label: t[1], selected: sel ? 'true' : 'false',
+        pick: function () { self.setState({ tab: t[0] }); },
+        style: 'height: 38px; padding: 0; background: transparent; border: 0; border-bottom: 1px solid ' + (sel ? '#EFEAE0' : 'transparent') + '; margin-bottom: -1px; color: ' + (sel ? '#ECEDEE' : '#8D939C') + '; font-size: 13px; cursor: pointer;' };
+    });
+
+    var mono = "font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #ECEDEE;";
+    var specs = [
+      { title: 'File', rows: [['Container', 'MP4 (isom)'], ['Size', '148.6 MB'], ['Duration', '0:58.40'], ['Fast start', 'No']] },
+      { title: 'Video', rows: [['Codec', 'H.264 · High · L4.0'], ['Stored as', '1920 × 1080'], ['Rotation', '90° → 1080 × 1920'], ['Frame rate', '25.000 / 25.000 avg'], ['Bitrate', '20.1 Mbps'], ['Pixels', 'yuv420p · 8-bit'], ['Color', 'BT.709 · limited']] },
+      { title: 'Audio', rows: [['Codec', 'AAC LC'], ['Sample rate', '44.1 kHz'], ['Channels', '2 · stereo'], ['Bitrate', '128 kb/s']] },
+      { title: 'Other', rows: [['Subtitle / data', 'None'], ['Audio language', null]] }
+    ].map(function (g) {
+      return { title: g.title, rows: g.rows.map(function (kv) {
+        return { k: kv[0], v: kv[1] === null ? 'Unknown' : kv[1], style: kv[1] === null ? 'color: #7D848E; font-size: 12px;' : mono };
+      }) };
+    });
+
+    var seg = function (sel) {
+      return 'height: 34px; border: 0; border-radius: 8px; background: ' + (sel ? '#2A2E35' : 'transparent') + '; color: ' + (sel ? '#ECEDEE' : '#8D939C') + '; font-size: 12px; font-weight: ' + (sel ? '500' : '400') + '; cursor: pointer;';
+    };
+    var small = function (sel) {
+      return 'height: 26px; padding: 0 10px; border: 0; border-radius: 7px; background: ' + (sel ? '#2A2E35' : 'transparent') + '; color: ' + (sel ? '#ECEDEE' : '#8D939C') + '; font-size: 12px; cursor: pointer;';
+    };
+    var hints = { analyze: 'Report only. The video is not processed.', optimize: 'Fixes only what the destination needs.', enhance: 'Cleans the picture first, then optimizes. Preview required.' };
+    var actions = [['analyze', 'Check'], ['optimize', 'Optimize'], ['enhance', 'Enhance']].map(function (a) {
+      var sel = s.action === a[0];
+      return { label: a[1], selected: sel ? 'true' : 'false', style: seg(sel),
+        pick: function () { self.setState({ action: a[0], preview: false, toast: false }); } };
+    });
+    var strengths = [['low', 'Low'], ['med', 'Medium'], ['high', 'High']].map(function (x) {
+      var sel = s.strength === x[0];
+      return { label: x[1], selected: sel ? 'true' : 'false', style: seg(sel),
+        pick: function () { self.setState({ strength: x[0], preview: false }); } };
+    });
+
+    var canDefs = [['keep', 'Original', 9, 16, 'Keep original 9:16'], ['16:9', '16:9', 16, 9, 'Horizontal 16:9'], ['9:16', '9:16', 9, 16, 'Vertical 9:16'], ['1:1', '1:1', 12, 12, 'Square 1:1'], ['4:5', '4:5', 11, 14, 'Portrait 4:5'], ['custom', 'Custom', 12, 12, 'Custom size']];
+    var sizes = { keep: '1080 × 1920', '16:9': '1920 × 1080', '9:16': '1080 × 1920', '1:1': '1080 × 1080', '4:5': '1080 × 1350', custom: 'set in Advanced' };
+    var canvases = canDefs.map(function (c) {
+      var sel = s.canvas === c[0];
+      var col = sel ? '#ECEDEE' : '#6A717B';
+      var dash = c[0] === 'custom' ? 'dashed' : 'solid';
+      return { label: c[0] === 'keep' ? 'Orig.' : c[1], aria: c[4], selected: sel ? 'true' : 'false',
+        pick: function () { self.setState({ canvas: c[0], preview: false }); },
+        glyph: 'width: ' + c[2] + 'px; height: ' + c[3] + 'px; border: 1.25px ' + dash + ' ' + col + '; border-radius: 2px; box-sizing: border-box;',
+        style: 'height: 56px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; border-radius: 10px; border: 1px solid ' + (sel ? '#3A3F47' : 'transparent') + '; background: ' + (sel ? '#1C1F24' : '#15181C') + '; color: ' + (sel ? '#ECEDEE' : '#8D939C') + '; cursor: pointer; padding: 0;' };
+    });
+
+    var sameShape = s.canvas === 'keep' || s.canvas === '9:16';
+    var remux = s.action === 'optimize' && sameShape;
+    var plan;
+    if (remux) {
+      plan = [{ t: 'Remux — video and audio copied as is' }, { t: 'Fast start turned on' }, { t: 'Picture quality identical to the original' }];
+    } else if (s.action === 'optimize') {
+      plan = [{ t: 'Re-encode to H.264, balanced quality' }, { t: 'Canvas ' + sizes[s.canvas] + ', with bars' }, { t: 'Audio copied, 25 fps kept' }];
+    } else {
+      var lv = { low: 'Low', med: 'Medium', high: 'High' }[s.strength];
+      plan = [{ t: 'Clean up on ' + lv }, { t: 'Re-encode to H.264, balanced quality' }, { t: 'Audio copied, 25 fps kept' }];
+    }
+    var dims = s.canvas === 'custom' ? 'custom' : sizes[s.canvas].replace(' × ', 'x');
+    var estText = remux ? '≈ 149 MB' : (s.preview ? '≈ 96–132 MB' : '—');
+    var needPreview = s.action === 'enhance' && !s.preview;
+
+    return {
+      p: p, dests: dests,
+      fitOn: s.zoom === 'fit' ? 'true' : 'false', fullOn: s.zoom === 'full' ? 'true' : 'false',
+      fitStyle: small(s.zoom === 'fit'), fullStyle: small(s.zoom === 'full'),
+      zoomFit: function () { self.setState({ zoom: 'fit' }); },
+      zoomFull: function () { self.setState({ zoom: 'full' }); },
+      zoomScale: s.zoom === 'full' ? '1.9' : '1',
+      frameBg: scenes[s.frame],
+      frameTime: 'Sample ' + (s.frame + 1) + '/6 · ' + times[s.frame],
+      frames: frames,
+      showSplit: showSplit,
+      leftLabel: showSplit ? 'Original' : 'Source',
+      afterLabel: s.action === 'enhance' ? 'Result' : 'Result · no filters',
+      split: s.split, splitPct: s.split + '%',
+      onSplit: function (e) { self.setState({ split: Number(e.target.value) }); },
+      strip: strip,
+      tabs: tabs, isSummary: s.tab === 'summary', isSpecs: s.tab === 'specs',
+      specs: specs,
+      jumpNoise: function () { self.setState({ frame: 1 }); },
+      passedOpen: s.passedOpen,
+      chevron: s.passedOpen ? 'm6 15 6-6 6 6' : 'm6 9 6 6 6-6',
+      togglePassed: function () { self.setState({ passedOpen: !s.passedOpen }); },
+      actions: actions, actionHint: hints[s.action],
+      isAnalyze: s.action === 'analyze', notAnalyze: s.action !== 'analyze', isEnhance: s.action === 'enhance',
+      canvases: canvases, sizeText: sizes[s.canvas],
+      showFit: s.canvas === '16:9' || s.canvas === '1:1' || s.canvas === '4:5',
+      strengths: strengths,
+      plan: plan, estText: estText,
+      outName: 'review_kopi_malam_' + p.id + '_' + dims + '.mp4',
+      needPreview: needPreview,
+      previewLabel: s.preview ? 'Preview again' : 'Preview',
+      doPreview: function () { self.setState({ preview: true }); },
+      exportStyle: 'height: 48px; display: flex; align-items: center; justify-content: center; gap: 12px; border-radius: 12px; border: 0; font-size: 14px; font-weight: 500; ' + (needPreview ? 'background: #23272D; color: #7D848E; cursor: not-allowed;' : 'background: #EFEAE0; color: #121212; cursor: pointer;'),
+      kbdStyle: "font-family: 'JetBrains Mono', monospace; font-size: 11px; padding: 2px 6px; border-radius: 5px; " + (needPreview ? 'color: #6A717B; background: #1B1E23;' : 'color: #5B574F; background: #E2DCD0;'),
+      doExport: function () { if (!needPreview) self.setState({ toast: true }); },
+      toast: s.toast
+    };
+  }
+}
+</script>
+</body>
+</html>

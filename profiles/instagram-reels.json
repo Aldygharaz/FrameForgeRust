@@ -1,0 +1,177 @@
+{
+  "schema": 1,
+  "id": "instagram-reels",
+  "version": 1,
+  "enabled": true,
+  "pinned": true,
+  "platform": "Instagram",
+  "placement": "Reels",
+  "name": "Instagram Reels",
+  "context_label": "Organic · 9:16",
+  "context": "organic",
+  "last_verified": "2026-11-23",
+  "sources": [
+    {
+      "title": "Instagram Help — Reels resolution and size",
+      "url": "https://help.instagram.com/1038071743007909"
+    }
+  ],
+  "verification_notes": "Aspect range, minimum frame rate and minimum resolution read from the Instagram Help Center Reels page (2026-11-23). That page also lists codec details that could not be read in this pass — codec/audio rules are app defaults until re-verified. Instagram API publishing limits are a different context and are NOT applied.",
+  "verification_notes_short": null,
+  "verdict_hint": null,
+  "rules": {
+    "aspect_range": {
+      "value": {
+        "min": "9:16",
+        "max": "1.91:1"
+      },
+      "status": "required",
+      "source_type": "official",
+      "verified": true,
+      "note": "You can upload a reel with an aspect ratio between 1.91:1 and 9:16."
+    },
+    "aspect_ratios": {
+      "value": [
+        "9:16"
+      ],
+      "status": "recommended",
+      "source_type": "community",
+      "verified": true,
+      "note": "9:16 is the full-screen format."
+    },
+    "recommended_dimensions": {
+      "value": [
+        {
+          "aspect": "9:16",
+          "w": 1080,
+          "h": 1920
+        }
+      ],
+      "status": "recommended",
+      "source_type": "community",
+      "verified": true
+    },
+    "min_dimensions": {
+      "value": {
+        "short_side": 720
+      },
+      "status": "recommended",
+      "source_type": "official",
+      "verified": true,
+      "note": "Reels should have a minimum resolution of 720 pixels."
+    },
+    "frame_rate": {
+      "value": {
+        "preserve_source": true,
+        "common": [
+          30,
+          60
+        ],
+        "min": 30,
+        "max": null
+      },
+      "status": "recommended",
+      "source_type": "official",
+      "verified": true,
+      "note": "Reels should have a minimum frame rate of 30 FPS. The app never changes fps automatically — it only warns."
+    },
+    "containers": {
+      "value": [
+        "mp4",
+        "mov"
+      ],
+      "status": "recommended",
+      "source_type": "app_default",
+      "verified": true
+    },
+    "video_codecs": {
+      "value": [
+        "h264"
+      ],
+      "status": "recommended",
+      "source_type": "app_default",
+      "verified": true,
+      "note": "Help page has codec details not re-verified here."
+    },
+    "pixel_format": {
+      "value": [
+        "yuv420p"
+      ],
+      "status": "recommended",
+      "source_type": "app_default",
+      "verified": true
+    },
+    "scan": {
+      "value": "progressive",
+      "status": "recommended",
+      "source_type": "app_default",
+      "verified": true
+    },
+    "color_sdr": {
+      "value": {
+        "primaries": "bt709",
+        "transfer": "bt709",
+        "matrix": "bt709",
+        "range": "tv"
+      },
+      "status": "recommended",
+      "source_type": "app_default",
+      "verified": true
+    },
+    "hdr": {
+      "value": null,
+      "status": "unknown",
+      "source_type": "official",
+      "verified": true
+    },
+    "faststart": {
+      "value": true,
+      "status": "recommended",
+      "source_type": "app_default",
+      "verified": true
+    },
+    "audio_codecs": {
+      "value": [
+        "aac"
+      ],
+      "status": "recommended",
+      "source_type": "app_default",
+      "verified": true
+    },
+    "audio_sample_rate": {
+      "value": [
+        44100,
+        48000
+      ],
+      "status": "recommended",
+      "source_type": "app_default",
+      "verified": true
+    },
+    "audio_channels": {
+      "value": [
+        1,
+        2
+      ],
+      "status": "recommended",
+      "source_type": "app_default",
+      "verified": true
+    },
+    "max_file_size_mb": {
+      "value": null,
+      "status": "unknown",
+      "source_type": "official",
+      "verified": true
+    },
+    "max_duration_s": {
+      "value": null,
+      "status": "unknown",
+      "source_type": "official",
+      "verified": true,
+      "note": "Reels length limits change; not enforced."
+    }
+  },
+  "encoder_hints": {
+    "profile": "high",
+    "audio_sample_rate": 48000
+  }
+}
