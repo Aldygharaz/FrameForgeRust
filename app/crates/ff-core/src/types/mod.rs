@@ -1,8 +1,12 @@
+pub mod compat;
 pub mod media;
+pub mod profile;
 pub mod quality;
 pub mod tools;
 
+pub use compat::*;
 pub use media::*;
+pub use profile::*;
 pub use quality::*;
 pub use tools::*;
 
@@ -37,5 +41,18 @@ mod tests {
         let _ = Finding::export();
         let _ = Confidence::export();
         let _ = UnavailableIndicator::export();
+
+        let _ = ProfileSummary::export();
+        let _ = Source::export();
+        let _ = Readiness::export();
+        let _ = CompatCounts::export();
+        let _ = CheckStatus::export();
+        let _ = RuleStatus::export();
+        let _ = SourceType::export();
+        let _ = Check::export();
+        let _ = CompatReport::export();
+        let _ = CompatSummary::export();
+        let _ = RuleInfo::export();
+        let _ = ProfileDetail::export();
     }
 }

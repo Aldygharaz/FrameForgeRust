@@ -1,6 +1,9 @@
 import { create } from 'zustand';
 import type { FileEntry } from '../types/FileEntry';
 import type { ToolsStatus } from '../types/ToolsStatus';
+import type { ProfileSummary } from '../types/ProfileSummary';
+import type { CompatSummary } from '../types/CompatSummary';
+import type { CompatReport } from '../types/CompatReport';
 
 export type Screen = 'check' | 'queue' | 'profiles' | 'settings' | 'about';
 export type CheckTab = 'summary' | 'specs';
@@ -15,6 +18,12 @@ export interface StoreState {
   activeTab: CheckTab;
   zoomMode: ZoomMode;
 
+  // Profiles & Compat state
+  profiles: ProfileSummary[];
+  selectedProfileId: string | null;
+  compatAll: Record<string, CompatSummary[]>; // file_id -> summaries
+  compat: Record<string, CompatReport>; // `${file_id}:${profile_id}` -> report
+
   setScreen: (screen: Screen) => void;
   setTools: (tools: ToolsStatus | null) => void;
   setFiles: (files: FileEntry[]) => void;
@@ -23,6 +32,11 @@ export interface StoreState {
   selectFile: (id: string | null) => void;
   setActiveTab: (tab: CheckTab) => void;
   setZoomMode: (mode: ZoomMode) => void;
+
+  setProfiles: (profiles: ProfileSummary[]) => void;
+  setSelectedProfileId: (id: string | null) => void;
+  setCompatAll: (fileId: string, summaries: CompatSummary[]) => void;
+  setCompatReport: (fileId: string, profileId: string, report: CompatReport) => void;
 }
 
 export const useStore = create<StoreState>((set) => ({
@@ -31,8 +45,13 @@ export const useStore = create<StoreState>((set) => ({
   files: {},
   fileOrder: [],
   selectedFileId: null,
-  activeTab: 'specs',
+  activeTab: 'summary',
   zoomMode: 'fit',
+
+  profiles: [],
+  selectedProfileId: null,
+  compatAll: {},
+  compat: {},
 
   setScreen: (screen) => set({ screen }),
   setTools: (tools) => set({ tools }),
@@ -81,4 +100,26 @@ export const useStore = create<StoreState>((set) => ({
   selectFile: (selectedFileId) => set({ selectedFileId }),
   setActiveTab: (activeTab) => set({ activeTab }),
   setZoomMode: (zoomMode) => set({ zoomMode }),
+
+  setProfiles: (profiles) =>
+    set((state) => {
+      const pinned = profiles.filter((p) => p.enabled && p.pinned);
+      const defaultId = state.selectedProfileId ?? pinned[0]?.id ?? profiles[0]?.id ?? null;
+      return {
+        profiles,
+        selectedProfileId: defaultId,
+      };
+    }),
+
+  setSelectedProfileId: (selectedProfileId) => set({ selectedProfileId }),
+
+  setCompatAll: (fileId, summaries) =>
+    set((state) => ({
+      compatAll: { ...state.compatAll, [fileId]: summaries },
+    })),
+
+  setCompatReport: (fileId, profileId, report) =>
+    set((state) => ({
+      compat: { ...state.compat, [`${fileId}:${profileId}`]: report },
+    })),
 }));

@@ -1,11 +1,15 @@
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
     sync::Arc,
 };
 use tauri::Manager;
 use tokio::sync::RwLock;
 
-use ff_core::{types::ToolsStatus, FileRegistry};
+use ff_core::{
+    types::{CompatReport, ToolsStatus},
+    FileRegistry, ProfileRegistry,
+};
 
 #[allow(dead_code)]
 pub struct AppPaths {
@@ -62,15 +66,23 @@ pub struct AppState {
     pub tools: Arc<RwLock<Option<ToolsStatus>>>,
     pub ffmpeg_dir_override: Arc<RwLock<Option<PathBuf>>>,
     pub files: Arc<FileRegistry>,
+    pub profiles: Arc<RwLock<ProfileRegistry>>,
+    pub compat_cache: Arc<RwLock<HashMap<(String, String), CompatReport>>>,
 }
 
 impl AppState {
     pub fn new(paths: AppPaths) -> Self {
+        let mut profiles = ProfileRegistry::new();
+        let user_prof_dir = paths.config_dir.join("profiles");
+        let _ = profiles.load_user_profiles(&user_prof_dir);
+
         Self {
             paths: Arc::new(paths),
             tools: Arc::new(RwLock::new(None)),
             ffmpeg_dir_override: Arc::new(RwLock::new(None)),
             files: Arc::new(FileRegistry::new()),
+            profiles: Arc::new(RwLock::new(profiles)),
+            compat_cache: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 }

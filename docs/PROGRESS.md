@@ -251,3 +251,78 @@ Cara jalanin:
   cd app; npm run tauri dev
   # atau untuk dev UI di browser dengan fixtures:
   cd app; npm run dev:fixtures
+
+## Fase 3 — Platform Compatibility Engine — SELESAI
+Yang dikerjakan:
+- Model profile & registry loader di ff-core: 8 built-in profile (YouTube standard, YouTube Shorts, TikTok vertical, Instagram Reels, Instagram Stories, Instagram Feed portrait, Instagram Feed square, Custom) di-embed waktu compile time dengan indexmap untuk menjaga urutan rules persis file.
+- Compatibility engine (ff-core/src/compat/):
+  - caps.rs mengimplementasikan pembatasan A9.1 persis (Required + Official + Verified + Organic -> ActionNeeded; selain itu dibatasi ke Warning / Unknown).
+  - explain.rs memuat template penjelasan manusiawi A9.6 dengan preferensi note dari profile rule.
+  - evaluate.rs memuat evaluasi murni untuk 21 aturan platform (resolusi, aspect range, aspect ratios, frame rate, CFR, codec, audio channels & sample rate, color SDR, HDR, faststart, durasi, ukuran file).
+  - mod.rs mengurutkan checks stabil (ActionNeeded -> Warning -> Unknown -> Pass), menghitung readiness (Ready, ReadyWithNotes, Uploadable, NeedsChanges), dan mengumpulkan checks unpublished.
+- State & Commands Tauri 2:
+  - Cache CompatReport di memory berbasis (file_id, profile_id), otomatis invalidasi saat profile berubah.
+  - Commands: `list_profiles`, `get_profile`, `check_compat`, `check_all_profiles`, `import_profile`, `export_profile`, `set_profile_flags`, `reset_profiles`.
+  - Di `probe_task`: setelah file selesai di-probe, otomatis menjalankan evaluasi ke semua profile aktif dan memancarkan event `compat://all`.
+- UI & Frontend:
+  - `DestinationList.tsx`: radio list pinned profiles (maksimal 5) dengan badge status ("Ready", "N notes", "N required", "Checking…") langsung dari compat cache.
+  - `Verdict.tsx`: kicker per destination, headline otomatis (Ready / Ready with notes / Uploadable / Needs changes), subline dengan penjelasan dan catatan TikTok, serta 3 counter (passed, notes, required).
+  - `SummaryTab.tsx`: baris notes dengan dot indikator (action/warn), nilai aktual vs ekspektasi, penjelasan, tag sumber (Official / Community / App standard), toggle passed checks dengan chips, serta baris unpublished platform.
+  - Tab switcher di CheckScreen antara "Summary" dan "Full specs".
+  - `ProfilesScreen.tsx`: panel manajemen profile lengkap dengan pencarian, toggle enabled, pin star toggle (max 5 batas aman), detail rules table, clickable source links via opener, import/export JSON, dan reset built-ins.
+
+File yang dibuat/diubah:
+- app/crates/ff-core/Cargo.toml
+- app/crates/ff-core/src/lib.rs
+- app/crates/ff-core/src/types/mod.rs
+- app/crates/ff-core/src/types/profile.rs
+- app/crates/ff-core/src/types/compat.rs
+- app/crates/ff-core/src/profiles/mod.rs
+- app/crates/ff-core/src/profiles/model.rs
+- app/crates/ff-core/src/profiles/builtin.rs
+- app/crates/ff-core/src/profiles/registry.rs
+- app/crates/ff-core/src/compat/mod.rs
+- app/crates/ff-core/src/compat/caps.rs
+- app/crates/ff-core/src/compat/explain.rs
+- app/crates/ff-core/src/compat/evaluate.rs
+- app/src-tauri/src/commands.rs
+- app/src-tauri/src/lib.rs
+- app/src-tauri/src/state.rs
+- app/src/types/*.ts (ts-rs generated)
+- app/src/store/index.ts
+- app/src/lib/tauri.ts
+- app/src/app/useTauriEvents.ts
+- app/src/screens/check/CheckScreen.tsx
+- app/src/screens/check/DestinationList.tsx
+- app/src/screens/check/Verdict.tsx
+- app/src/screens/check/SummaryTab.tsx
+- app/src/screens/profiles/ProfilesScreen.tsx
+- docs/PROGRESS.md
+
+Tes (perintah asli + hasil asli, dipotong):
+- `cargo test --workspace` → 85 passed; 0 failed; 4 ignored
+- Unit tests compat A9: `a9_caps`, `a9_aspect_range`, `a9_aspect_ratios`, `a9_recommended_dimensions`, `a9_min_dimensions`, `a9_frame_rate`, `a9_color_sdr_untagged`, `a9_faststart_na_for_mkv`, `a9_audio_present_missing`, `a9_order`, `a9_readiness`, `a9_unpublished_only_null_rules` → semua passed
+- `npm --prefix app test` → 10 passed; 0 failed (vitest)
+- `cargo clippy --workspace -- -D warnings` → 0 warnings (exit code 0)
+- `cargo fmt --all --check` → clean (exit code 0)
+- `npm --prefix app run build` → clean (tsc + vite build dist 308.50 kB, exit code 0)
+- `tasklist | findstr ffmpeg` → empty (no orphan child processes)
+
+Yang perlu Bos cek manual (klik-klik):
+1. Jalankan `cd app; npm run tauri dev`.
+2. Masukkan video vertikal (`app/testdata/h264_1080x1920_30_vertical.mp4`).
+3. Di Destination list kanan, lihat badge status untuk Instagram Reels, TikTok, YouTube Shorts, dan YouTube.
+4. Klik masing-masing destination:
+   - Pilih Reels atau TikTok: Verdict menampilkan "Ready to upload, with notes" / "Ready to upload" tanpa delay karena data sudah di-cache.
+   - Pilih YouTube: Verdict menampilkan "Uploadable, with notes" dan sub-line menjelaskan video vertikal akan memiliki side-bars di desktop.
+5. Klik tab "Summary" di bawah spec strip: lihat daftar catatan dengan tag sumber ("Official", "Community"), klik toggle "N checks passed" untuk melihat chip yang lulus, dan baca baris unpublished di bawah.
+6. Klik tab "Profiles" di rail navigasi kiri: coba cari profile, klik star untuk pin/unpin destination, klik switch toggle untuk aktif/nonaktif, dan lihat tabel rules di panel kanan.
+
+Masalah tersisa / keputusan yang aku ambil sendiri:
+- Menggunakan `indexmap` versi 2 dengan fitur `serde` di ff-core untuk mempertahankan urutan deklarasi rules dari file JSON profile sehingga urutan checks selalu deterministik dan stabil.
+- Rule `min_dimensions` di `instagram-reels.json` berstatus `"recommended"` (bukan `"required"`), sehingga evaluasinya menghasilkan Warning sesuai data resmi profile.
+- Menambahkan command `get_profile` di Tauri yang mengembalikan `ProfileDetail` dengan rules yang sudah terformat rapi untuk ditampilkan di `ProfilesScreen.tsx`.
+
+Cara jalanin:
+  cd app; npm run tauri dev
+

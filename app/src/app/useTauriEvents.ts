@@ -4,15 +4,28 @@ import { useStore } from '../store';
 import { api, isFixturesMode } from '../lib/tauri';
 import type { FileEntry } from '../types/FileEntry';
 import type { ToolsStatus } from '../types/ToolsStatus';
+import type { CompatSummary } from '../types/CompatSummary';
 
 export function useTauriEvents() {
-  const { setTools, setFiles, upsertFile, removeFile } = useStore();
+  const {
+    setTools,
+    setFiles,
+    upsertFile,
+    removeFile,
+    setProfiles,
+    setCompatAll,
+    selectedFileId,
+    selectedProfileId,
+    compat,
+    setCompatReport,
+  } = useStore();
 
   useEffect(() => {
     let unlistenTools: (() => void) | undefined;
     let unlistenFilesAdded: (() => void) | undefined;
     let unlistenFilesState: (() => void) | undefined;
     let unlistenFilesRemoved: (() => void) | undefined;
+    let unlistenCompatAll: (() => void) | undefined;
 
     const setup = async () => {
       if (isFixturesMode) {
@@ -38,6 +51,12 @@ export function useTauriEvents() {
           setFiles(initialFiles);
         }
 
+        // Load profiles
+        const initialProfiles = await api.listProfiles();
+        if (initialProfiles && initialProfiles.length > 0) {
+          setProfiles(initialProfiles);
+        }
+
         unlistenTools = await listen<ToolsStatus>('tools://changed', (event) => {
           setTools(event.payload);
         });
@@ -55,6 +74,13 @@ export function useTauriEvents() {
         unlistenFilesRemoved = await listen<string>('files://removed', (event) => {
           removeFile(event.payload);
         });
+
+        unlistenCompatAll = await listen<{ file_id: string; summaries: CompatSummary[] }>(
+          'compat://all',
+          (event) => {
+            setCompatAll(event.payload.file_id, event.payload.summaries);
+          }
+        );
       } catch (err) {
         console.error('Failed to register tauri event listeners:', err);
       }
@@ -67,6 +93,30 @@ export function useTauriEvents() {
       unlistenFilesAdded?.();
       unlistenFilesState?.();
       unlistenFilesRemoved?.();
+      unlistenCompatAll?.();
     };
-  }, [setTools, setFiles, upsertFile, removeFile]);
+  }, [setTools, setFiles, upsertFile, removeFile, setProfiles, setCompatAll]);
+
+  // Sync compat report for currently selected file and profile
+  useEffect(() => {
+    if (!selectedFileId || !selectedProfileId) return;
+    const cacheKey = `${selectedFileId}:${selectedProfileId}`;
+    if (compat[cacheKey]) return;
+
+    let active = true;
+    api
+      .checkCompat(selectedFileId, selectedProfileId)
+      .then((report) => {
+        if (active && report) {
+          setCompatReport(selectedFileId, selectedProfileId, report);
+        }
+      })
+      .catch((err) => {
+        console.warn('Failed to check compat:', err);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [selectedFileId, selectedProfileId, compat, setCompatReport]);
 }

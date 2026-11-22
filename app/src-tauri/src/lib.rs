@@ -25,6 +25,14 @@ pub fn run() {
             commands::add_files,
             commands::remove_file,
             commands::list_files,
+            commands::list_profiles,
+            commands::get_profile,
+            commands::check_compat,
+            commands::check_all_profiles,
+            commands::import_profile,
+            commands::export_profile,
+            commands::set_profile_flags,
+            commands::reset_profiles,
         ])
         .run(tauri::generate_context!())
         .expect("error while running FrameForge");
