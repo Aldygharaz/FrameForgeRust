@@ -188,5 +188,9 @@ export const S = {
     title: 'About',
     tagline: 'Video quality checker & optimizer. Not a video editor.',
     localOnly: 'Everything runs locally on this PC. No network calls, no cloud telemetry.',
+    componentsHeader: 'Components & Licenses',
+    tauriLabel: 'Tauri',
+    ffmpegEngine: 'FFmpeg Engine',
+    frontendLabel: 'Frontend',
   },
 };
