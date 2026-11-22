@@ -11,6 +11,7 @@ tracing = "0.1"
 uuid = { version = "1", features = ["v4", "serde"] }
 ts-rs = "10"
 sha2 = "0.10"
+tokio-util = "0.7"
 
 [profile.release]
 opt-level = 3

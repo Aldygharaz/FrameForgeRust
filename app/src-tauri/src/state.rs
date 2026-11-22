@@ -1,8 +1,11 @@
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 use tauri::Manager;
 use tokio::sync::RwLock;
 
-use ff_core::types::ToolsStatus;
+use ff_core::{types::ToolsStatus, FileRegistry};
 
 #[allow(dead_code)]
 pub struct AppPaths {
@@ -53,19 +56,21 @@ pub fn init_logging(log_dir: &Path) -> tracing_appender::non_blocking::WorkerGua
     guard
 }
 
-#[allow(dead_code)]
+#[derive(Clone)]
 pub struct AppState {
-    pub paths: AppPaths,
-    pub tools: RwLock<Option<ToolsStatus>>,
-    pub ffmpeg_dir_override: RwLock<Option<PathBuf>>,
+    pub paths: Arc<AppPaths>,
+    pub tools: Arc<RwLock<Option<ToolsStatus>>>,
+    pub ffmpeg_dir_override: Arc<RwLock<Option<PathBuf>>>,
+    pub files: Arc<FileRegistry>,
 }
 
 impl AppState {
     pub fn new(paths: AppPaths) -> Self {
         Self {
-            paths,
-            tools: RwLock::new(None),
-            ffmpeg_dir_override: RwLock::new(None),
+            paths: Arc::new(paths),
+            tools: Arc::new(RwLock::new(None)),
+            ffmpeg_dir_override: Arc::new(RwLock::new(None)),
+            files: Arc::new(FileRegistry::new()),
         }
     }
 }

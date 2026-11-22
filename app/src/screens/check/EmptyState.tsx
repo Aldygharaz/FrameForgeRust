@@ -7,6 +7,7 @@ import { S } from '../../strings';
 import { Corners } from '../../components/ui/Corners';
 import { Button } from '../../components/ui/Button';
 import { api } from '../../lib/tauri';
+import { openVideoPicker } from '../../app/useShortcuts';
 
 interface EmptyStateProps {
   isDragOver?: boolean;
@@ -82,9 +83,23 @@ export const EmptyState: FC<EmptyStateProps> = ({ isDragOver = false }) => {
             </Button>
           </div>
         ) : (
-          <p className="m-0 mt-1.5 font-mono text-[11px] tracking-[0.04em] text-text-faint">
-            {S.empty.formats}
-          </p>
+          <>
+            <div className="flex items-center gap-3.5 mt-2.5">
+              <button
+                type="button"
+                onClick={openVideoPicker}
+                className="h-[48px] flex items-center gap-3 px-[22px] rounded-[12px] bg-ivory text-[#121212] text-[14px] font-medium transition-colors hover:bg-ivory/90 cursor-pointer shadow-sm select-none"
+              >
+                <span>{S.empty.choose}</span>
+                <span className="font-mono text-[11px] px-1.5 py-0.5 rounded-[5px] text-[#5B574F] bg-[#E2DCD0]">
+                  Ctrl O
+                </span>
+              </button>
+            </div>
+            <p className="m-0 mt-1.5 font-mono text-[11px] tracking-[0.04em] text-text-faint">
+              {S.empty.formats}
+            </p>
+          </>
         )}
       </div>
 

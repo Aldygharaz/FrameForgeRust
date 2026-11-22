@@ -75,7 +75,14 @@ Run-Ffmpeg @("-f", "lavfi", "-i", "testsrc2=s=1920x1080:r=60:d=5", "-vf", "tinte
 
 # 13. rotated90.mp4
 $f13 = Join-Path $OutDir "rotated90.mp4"
-Run-Ffmpeg @("-f", "lavfi", "-i", "testsrc2=s=1920x1080:r=30:d=5", "-metadata:s:v:0", "rotate=90", "-c:v", "libx264", "-pix_fmt", "yuv420p") $f13
+if (-not (Test-Path $f13)) {
+    if (Test-Path $f1) {
+        Write-Host "  [GEN]  rotated90.mp4..."
+        & $Ffmpeg -hide_banner -nostdin -y -display_rotation 90 -i $f1 -c copy $f13
+    }
+} else {
+    Write-Host "  [SKIP] rotated90.mp4 already exists."
+}
 
 # 14. anamorphic_480p.mp4
 $f14 = Join-Path $OutDir "anamorphic_480p.mp4"
@@ -83,7 +90,7 @@ Run-Ffmpeg @("-f", "lavfi", "-i", "testsrc2=s=720x480:r=30:d=5", "-vf", "setsar=
 
 # 15. hdr_pq_tagged.mkv
 $f15 = Join-Path $OutDir "hdr_pq_tagged.mkv"
-Run-Ffmpeg @("-f", "lavfi", "-i", "testsrc2=s=1920x1080:r=30:d=5", "-c:v", "libx265", "-pix_fmt", "yuv420p10le", "-color_primaries", "bt2020", "-color_trc", "smpte2084", "-colorspace", "bt2020nc") $f15
+Run-Ffmpeg @("-f", "lavfi", "-i", "testsrc2=s=1920x1080:r=30:d=5", "-c:v", "libx265", "-pix_fmt", "yuv420p10le", "-x265-params", "colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc") $f15
 
 # 16. noisy.mp4
 $f16 = Join-Path $OutDir "noisy.mp4"
@@ -103,7 +110,7 @@ Run-Ffmpeg @("-f", "lavfi", "-i", "testsrc2=s=1920x1080:r=30:d=10", "-vf", "draw
 
 # 20. freeze_segment.mp4
 $f20 = Join-Path $OutDir "freeze_segment.mp4"
-Run-Ffmpeg @("-f", "lavfi", "-i", "testsrc2=s=1920x1080:r=30:d=10", "-vf", "freezeframes=first=90:last=180:replace=89", "-c:v", "libx264", "-pix_fmt", "yuv420p") $f20
+Run-Ffmpeg @("-f", "lavfi", "-i", "testsrc2=s=1920x1080:r=30:d=10", "-filter_complex", "[0:v][0:v]freezeframes=first=90:last=180:replace=89", "-c:v", "libx264", "-pix_fmt", "yuv420p") $f20
 
 # 21. letterbox.mp4
 $f21 = Join-Path $OutDir "letterbox.mp4"
@@ -126,13 +133,13 @@ if (-not (Test-Path $f24)) {
     Write-Host "  [SKIP] not_a_video.mp4 already exists."
 }
 
-# 25. corrupt_truncated.mp4 (40% of h264_1080p30_169.mp4)
+# 25. corrupt_truncated.mp4 (truncated stream without complete moov box)
 $f25 = Join-Path $OutDir "corrupt_truncated.mp4"
 if (-not (Test-Path $f25)) {
     if (Test-Path $f1) {
         Write-Host "  [GEN]  corrupt_truncated.mp4..."
         $bytes = [System.IO.File]::ReadAllBytes($f1)
-        $len = [int]($bytes.Length * 0.4)
+        $len = [Math]::Min(500, $bytes.Length)
         $truncated = New-Object byte[] $len
         [Array]::Copy($bytes, $truncated, $len)
         [System.IO.File]::WriteAllBytes($f25, $truncated)

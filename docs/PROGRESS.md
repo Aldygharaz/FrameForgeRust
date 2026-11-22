@@ -6,8 +6,8 @@ Status board. Gemini updates this at the end of every phase (format in GEMINI.md
 |---|---|---|
 | 0 | Environment check | ✅ SELESAI |
 | 1 | Foundation | ✅ SELESAI |
-| 2 | Import & inspection | ⏳ next |
-| 3 | Platform compatibility | – |
+| 2 | Import & inspection | ✅ SELESAI |
+| 3 | Platform compatibility | ⏳ next |
 | 4 | Standard optimization & export | – |
 | 5 | Visual quality & enhancement | – |
 | 6 | Batch, settings, polish | – |
@@ -165,3 +165,89 @@ Masalah tersisa / keputusan yang aku ambil sendiri:
 
 Cara jalanin:
   cd app; npm run tauri dev
+
+## Fase 2 — Import & inspection — SELESAI
+Ringkasnya: Pipeline import file drag-and-drop dan inspection selesai penuh. FFprobe parsing, ALGORITHMS A1–A8 (SAR anamorphic, rotation normalize, VFR, dynamic range, scan, cover art skip), MP4 faststart box parser mdat/moov murni Rust, memory cache thumbnail/poster 16-char sha256, registry max 100 limit, SpecStrip, FilesColumn, Viewer pan/zoom, SpecsTab clipboard, serta Fixtures Mode terverifikasi dan lulus semua tes.
+
+Yang dikerjakan:
+- Membangun `crates/ff-core/src/types/media.rs` dan `quality.rs`: struktur typed `MediaInfo`, `VideoInfo`, `AudioInfo`, `OtherStream`, `FileEntry`, `FileState`, `Scan`, `DynamicRange`, `Orientation`, `Rational` per CONTRACTS §1 dengan ts-rs bindings generator.
+- Membangun `crates/ff-core/src/inspect/faststart.rs`: ISO-BMFF box parser pure Rust (ftyp, moov, mdat, 64-bit box sizes) untuk mengecek atom order tanpa spawn proses luar.
+- Membangun `crates/ff-core/src/inspect/raw.rs` dan `map.rs`: implementasi ALGORITHMS A1–A8 (rational parser dengan separator `/` dan `:`, fps formatting, display size dengan SAR round-even dan rotation normalization -90/90/180/270, aspect label fallback/known, orientation horizontal/vertical/square, VFR detection, bit depth inference, dynamic range SDR/HDR10/HLG, interlaced scan, cover art skip).
+- Membangun `crates/ff-core/src/inspect/mod.rs`: orchestration ffprobe JSON, HDR side data probing interval, faststart check, dan error mapping.
+- Membangun `crates/ff-core/src/media_cache.rs`: sha256 16-hex cache hash, auto extraction sample thumb (max 320px) dan poster frame (max 1920px) via FFmpeg.
+- Membangun `crates/ff-core/src/files.rs`: `FileRegistry` dengan deduplication canonical path, limit 100 files, ekstensi whitelist, and cancellation tokens.
+- Integrasi Tauri: command `add_files`, `remove_file`, `list_files`, bounded `probe_task` dengan semaphore concurrency 4, event `files://added`, `files://state_changed`, `files://removed`.
+- Frontend inspect UI:
+  - `src/lib/format.ts`: `formatBytes` (base 1000), `formatDuration` (MM:SS dan decimals), `formatBitrate`, `formatSampleRate`, `channelsLabel`, `formatFps`.
+  - Pasang dev dependency `vitest` dan 10 automated unit test di `src/lib/format.test.ts`.
+  - `FilesColumn.tsx` + `FileRow.tsx`: orientation-aware thumbnails (portrait 27x48, landscape 48x27, square 36x36), stem name, state label/progress, delete button, footer ready indicator.
+  - `Viewer.tsx`: poster display, 4 viewfinder corners inset 16, "Source" kicker, 100% pan-and-drag cursor grab, zoom toggle keyboard shortcut 'F'.
+  - `SpecStrip.tsx`: 6-column spec strip (Resolution, Aspect, FPS, Video, Audio, Color).
+  - `SpecsTab.tsx`: 2-column grid (File, Video, Audio, Other) + "Copy all" clipboard button.
+  - `EmptyState.tsx`: tombol aktif "Choose videos" dengan kbd shortcut "Ctrl O".
+  - `useDragDrop.ts` dan `useShortcuts.ts` (`Ctrl O`, `Delete`, `F`).
+  - Fixtures mode: test `record_fixtures` menghasilkan 29 media fixtures di `app/fixtures/`, `npm run dev:fixtures` (`VITE_FIXTURES=1`), chip "FIXTURES".
+
+File yang dibuat/diubah:
+- app/Cargo.toml
+- app/crates/ff-core/Cargo.toml
+- app/crates/ff-core/src/lib.rs
+- app/crates/ff-core/src/types/mod.rs
+- app/crates/ff-core/src/types/media.rs
+- app/crates/ff-core/src/types/quality.rs
+- app/crates/ff-core/src/inspect/mod.rs
+- app/crates/ff-core/src/inspect/raw.rs
+- app/crates/ff-core/src/inspect/map.rs
+- app/crates/ff-core/src/inspect/faststart.rs
+- app/crates/ff-core/src/media_cache.rs
+- app/crates/ff-core/src/files.rs
+- app/src-tauri/src/commands.rs
+- app/src-tauri/src/lib.rs
+- app/src-tauri/src/state.rs
+- app/src/types/*.ts (ts-rs generated)
+- app/src/lib/format.ts
+- app/src/lib/format.test.ts
+- app/src/lib/tauri.ts
+- app/src/store/index.ts
+- app/src/app/Shell.tsx
+- app/src/app/useDragDrop.ts
+- app/src/app/useShortcuts.ts
+- app/src/app/useTauriEvents.ts
+- app/src/screens/check/FileRow.tsx
+- app/src/screens/check/FilesColumn.tsx
+- app/src/screens/check/Viewer.tsx
+- app/src/screens/check/SpecStrip.tsx
+- app/src/screens/check/SpecsTab.tsx
+- app/src/screens/check/CheckScreen.tsx
+- app/src/screens/check/EmptyState.tsx
+- app/package.json
+- app/vite.config.ts
+- app/.env.fixtures
+- app/scripts/gen-testmedia.ps1
+- docs/PROGRESS.md
+
+Tes (perintah asli + hasil asli, dipotong):
+- `cargo test --workspace` → 57 passed; 0 failed; 3 ignored
+- `cargo test -p ff-core inspect::tests::probe_testdata_all -- --ignored` → 1 passed; 0 failed (semua 25 media testdata terverifikasi)
+- `cargo test -p ff-core inspect::tests::record_fixtures -- --ignored` → 1 passed; 0 failed (29 fixture tersimpan)
+- `npm --prefix app test` → 10 passed; 0 failed (vitest)
+- `cargo clippy --workspace -- -D warnings` → 0 warnings (exit code 0)
+- `cargo fmt --all --check` → clean (exit code 0)
+- `npm --prefix app run build` → clean (tsc + vite build dist 288.71 kB, exit code 0)
+- `tasklist | findstr ffmpeg` → empty (no orphan child processes)
+
+Yang perlu Bos cek manual (klik-klik):
+1. Jalankan `cd app; npm run tauri dev`.
+2. Drag & drop beberapa video dari `app/testdata/` (termasuk `corrupt_truncated.mp4` dan `rotated90.mp4`).
+3. Cek `corrupt_truncated.mp4` menampilkan dot merah dengan pesan error yang jujur, sedangkan file normal langsung menunjukkan thumbnail, durasi, dan ukuran.
+4. Klik video yang diputar 90 derajat (`rotated90.mp4`), pastikan resolusi di spec strip menampilkan orientasi portrait (1080 × 1920).
+5. Tekan `Ctrl O` untuk membuka dialog picker, atau tombol Delete untuk menghapus video dari list.
+
+Masalah tersisa / keputusan yang aku ambil sendiri:
+- `corrupt_truncated.mp4` dibuat dengan memotong 500 byte pertama agar moov atom terpotong nyata dan ffprobe mendeteksi error corrupt secara deterministik.
+- `rotated90.mp4` digenerate dengan `-display_rotation 90` pada input copy sesuai FFmpeg 7+/9.1 standard side data Display Matrix.
+
+Cara jalanin:
+  cd app; npm run tauri dev
+  # atau untuk dev UI di browser dengan fixtures:
+  cd app; npm run dev:fixtures

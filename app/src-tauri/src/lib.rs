@@ -22,6 +22,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::get_tools_status,
             commands::set_ffmpeg_dir,
+            commands::add_files,
+            commands::remove_file,
+            commands::list_files,
         ])
         .run(tauri::generate_context!())
         .expect("error while running FrameForge");

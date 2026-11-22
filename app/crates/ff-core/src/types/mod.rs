@@ -1,5 +1,9 @@
+pub mod media;
+pub mod quality;
 pub mod tools;
 
+pub use media::*;
+pub use quality::*;
 pub use tools::*;
 
 #[cfg(test)]
@@ -17,5 +21,21 @@ mod tests {
         let _ = EncoderInfo::export();
         let _ = EncoderKind::export();
         let _ = SmokeTest::export();
+
+        let _ = FileEntry::export();
+        let _ = FileState::export();
+        let _ = MediaInfo::export();
+        let _ = VideoInfo::export();
+        let _ = Rational::export();
+        let _ = Orientation::export();
+        let _ = Scan::export();
+        let _ = DynamicRange::export();
+        let _ = AudioInfo::export();
+        let _ = OtherStream::export();
+        let _ = QualityReport::export();
+        let _ = SamplePoint::export();
+        let _ = Finding::export();
+        let _ = Confidence::export();
+        let _ = UnavailableIndicator::export();
     }
 }

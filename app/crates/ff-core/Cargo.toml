@@ -12,6 +12,7 @@ tracing.workspace = true
 uuid.workspace = true
 ts-rs.workspace = true
 sha2.workspace = true
+tokio-util.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 win32job = "2"
