@@ -77,7 +77,7 @@ pub async fn add_files(
             let file_path = PathBuf::from(&entry.path);
             let state_clone = (*state).clone();
 
-            tokio::spawn(async move {
+            tauri::async_runtime::spawn(async move {
                 probe_task(app_handle, state_clone, file_id, file_path).await;
             });
         }

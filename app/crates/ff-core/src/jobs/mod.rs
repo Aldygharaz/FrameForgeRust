@@ -19,8 +19,8 @@ pub type JobEmitter = Arc<dyn Fn(&Job) + Send + Sync>;
 pub struct JobManager {
     pub jobs: Arc<RwLock<IndexMap<String, Job>>>,
     tx: mpsc::Sender<String>,
+    rx: Arc<std::sync::Mutex<Option<mpsc::Receiver<String>>>>,
     cancels: Arc<Mutex<HashMap<String, CancellationToken>>>,
-    #[allow(dead_code)]
     sem: Arc<Semaphore>,
     emit: JobEmitter,
     ffmpeg_path: PathBuf,
@@ -36,53 +36,45 @@ impl JobManager {
         cache_jobs_dir: PathBuf,
         emit: JobEmitter,
     ) -> Self {
-        let (tx, mut rx) = mpsc::channel::<String>(256);
+        let (tx, rx) = mpsc::channel::<String>(256);
         let jobs = Arc::new(RwLock::new(IndexMap::new()));
         let cancels = Arc::new(Mutex::new(HashMap::new()));
         let sem = Arc::new(Semaphore::new(max_concurrent.max(1)));
+        let rx_holder = Arc::new(std::sync::Mutex::new(Some(rx)));
 
-        let jobs_clone = jobs.clone();
-        let cancels_clone = cancels.clone();
-        let sem_clone = sem.clone();
-        let emit_clone = emit.clone();
-        let ffmpeg_clone = ffmpeg_path.clone();
-        let ffprobe_clone = ffprobe_path.clone();
-        let cache_dir_clone = cache_jobs_dir.clone();
+        // If a Tokio runtime is already available on the current thread, start worker immediately.
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            if let Ok(mut guard) = rx_holder.lock() {
+                if let Some(mut rx_taken) = guard.take() {
+                    let jobs_clone = jobs.clone();
+                    let cancels_clone = cancels.clone();
+                    let sem_clone = sem.clone();
+                    let emit_clone = emit.clone();
+                    let ffmpeg_clone = ffmpeg_path.clone();
+                    let ffprobe_clone = ffprobe_path.clone();
+                    let cache_dir_clone = cache_jobs_dir.clone();
 
-        // Worker dispatcher loop
-        tokio::spawn(async move {
-            while let Some(job_id) = rx.recv().await {
-                let permit = match sem_clone.clone().acquire_owned().await {
-                    Ok(p) => p,
-                    Err(_) => break, // Channel closed
-                };
-
-                let jobs_ref = jobs_clone.clone();
-                let cancels_ref = cancels_clone.clone();
-                let emit_ref = emit_clone.clone();
-                let ffmpeg = ffmpeg_clone.clone();
-                let ffprobe = ffprobe_clone.clone();
-                let cache_dir = cache_dir_clone.clone();
-
-                tokio::spawn(async move {
-                    let _permit = permit; // drops on function exit
-                    Self::run_job(
-                        job_id,
-                        jobs_ref,
-                        cancels_ref,
-                        ffmpeg,
-                        ffprobe,
-                        cache_dir,
-                        emit_ref,
-                    )
-                    .await;
-                });
+                    handle.spawn(async move {
+                        Self::dispatcher_loop(
+                            &mut rx_taken,
+                            sem_clone,
+                            jobs_clone,
+                            cancels_clone,
+                            ffmpeg_clone,
+                            ffprobe_clone,
+                            cache_dir_clone,
+                            emit_clone,
+                        )
+                        .await;
+                    });
+                }
             }
-        });
+        }
 
         Self {
             jobs,
             tx,
+            rx: rx_holder,
             cancels,
             sem,
             emit,
@@ -92,12 +84,81 @@ impl JobManager {
         }
     }
 
+    pub fn ensure_worker_started(&self) {
+        if let Ok(mut guard) = self.rx.lock() {
+            if let Some(mut rx_taken) = guard.take() {
+                let jobs_clone = self.jobs.clone();
+                let cancels_clone = self.cancels.clone();
+                let sem_clone = self.sem.clone();
+                let emit_clone = self.emit.clone();
+                let ffmpeg_clone = self.ffmpeg_path.clone();
+                let ffprobe_clone = self.ffprobe_path.clone();
+                let cache_dir_clone = self.cache_jobs_dir.clone();
+
+                tokio::spawn(async move {
+                    Self::dispatcher_loop(
+                        &mut rx_taken,
+                        sem_clone,
+                        jobs_clone,
+                        cancels_clone,
+                        ffmpeg_clone,
+                        ffprobe_clone,
+                        cache_dir_clone,
+                        emit_clone,
+                    )
+                    .await;
+                });
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn dispatcher_loop(
+        rx: &mut mpsc::Receiver<String>,
+        sem: Arc<Semaphore>,
+        jobs: Arc<RwLock<IndexMap<String, Job>>>,
+        cancels: Arc<Mutex<HashMap<String, CancellationToken>>>,
+        ffmpeg: PathBuf,
+        ffprobe: PathBuf,
+        cache_dir: PathBuf,
+        emit: JobEmitter,
+    ) {
+        while let Some(job_id) = rx.recv().await {
+            let permit = match sem.clone().acquire_owned().await {
+                Ok(p) => p,
+                Err(_) => break, // Channel closed
+            };
+
+            let jobs_ref = jobs.clone();
+            let cancels_ref = cancels.clone();
+            let emit_ref = emit.clone();
+            let ffmpeg_ref = ffmpeg.clone();
+            let ffprobe_ref = ffprobe.clone();
+            let cache_dir_ref = cache_dir.clone();
+
+            tokio::spawn(async move {
+                let _permit = permit; // drops on function exit
+                Self::run_job(
+                    job_id,
+                    jobs_ref,
+                    cancels_ref,
+                    ffmpeg_ref,
+                    ffprobe_ref,
+                    cache_dir_ref,
+                    emit_ref,
+                )
+                .await;
+            });
+        }
+    }
+
     pub async fn enqueue(
         &self,
         file: &FileEntry,
         profile_registry: &ProfileRegistry,
         settings: ExportSettings,
     ) -> Result<Job, AppError> {
+        self.ensure_worker_started();
         let profile = profile_registry
             .get_profile(&settings.profile_id)
             .ok_or_else(|| {

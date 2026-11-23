@@ -106,6 +106,12 @@ impl AppState {
             emit_job,
         ));
 
+        // Start worker dispatcher safely in Tauri's async runtime
+        let jm_init = job_manager.clone();
+        tauri::async_runtime::spawn(async move {
+            jm_init.ensure_worker_started();
+        });
+
         Self {
             paths: Arc::new(paths),
             tools: Arc::new(RwLock::new(None)),
