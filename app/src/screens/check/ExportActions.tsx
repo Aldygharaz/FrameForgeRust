@@ -1,0 +1,162 @@
+import { useState, useEffect, useCallback, type FC } from 'react';
+import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
+import { useStore } from '../../store';
+import { S } from '../../strings';
+import { api } from '../../lib/tauri';
+import { Button } from '../../components/ui/Button';
+
+export const ExportActions: FC = () => {
+  const [isExporting, setIsExporting] = useState(false);
+  const selectedFileId = useStore((s) => s.selectedFileId);
+  const selectedProfileId = useStore((s) => s.selectedProfileId);
+  const files = useStore((s) => s.files);
+  const exportSettings = useStore((s) => s.exportSettings);
+  const setExportSettings = useStore((s) => s.setExportSettings);
+  const planSummary = useStore((s) => s.planSummary);
+  const appSettings = useStore((s) => s.appSettings);
+  const setAppSettings = useStore((s) => s.setAppSettings);
+  const upsertJob = useStore((s) => s.upsertJob);
+  const setScreen = useStore((s) => s.setScreen);
+  const showToast = useStore((s) => s.showToast);
+
+  const selectedFile = selectedFileId ? files[selectedFileId] : null;
+  const isCheckAction = exportSettings.action === 'check';
+
+  // Folder display
+  const outputDir = exportSettings.output_dir || appSettings?.output_dir || 'Default folder';
+  const shortFolder = outputDir.split(/[\\/]/).filter(Boolean).pop() || outputDir;
+
+  const handleChangeFolder = async () => {
+    try {
+      const selected = await openDialog({
+        directory: true,
+        multiple: false,
+        title: 'Choose output folder',
+      });
+      if (selected && typeof selected === 'string') {
+        setExportSettings({ output_dir: selected });
+        if (appSettings) {
+          const updated = { ...appSettings, output_dir: selected };
+          await api.saveSettings(updated);
+          setAppSettings(updated);
+        }
+      }
+    } catch (err) {
+      console.warn('Failed to choose folder:', err);
+    }
+  };
+
+  const handleSaveReport = async () => {
+    if (!selectedFile || !selectedProfileId) return;
+    try {
+      const path = await saveDialog({
+        defaultPath: `${selectedFile.name.replace(/\.[^/.]+$/, '')}_report.txt`,
+        filters: [{ name: 'Text file', extensions: ['txt'] }],
+      });
+      if (path) {
+        await api.saveReport(
+          {
+            type: 'file',
+            file_id: selectedFile.id,
+            profile_id: selectedProfileId,
+          },
+          path
+        );
+        showToast('Report saved', {
+          label: 'View',
+          onClick: () => api.revealInFolder(path),
+        });
+      }
+    } catch (err) {
+      console.error('Failed to save report:', err);
+    }
+  };
+
+  const handleExport = useCallback(async () => {
+    if (!selectedFile || isExporting) return;
+    try {
+      setIsExporting(true);
+      const job = await api.enqueueExport(selectedFile.id, exportSettings);
+      upsertJob(job);
+      showToast(S.toast.added, {
+        label: S.toast.view,
+        onClick: () => setScreen('queue'),
+      });
+    } catch (err) {
+      console.error('Failed to enqueue export:', err);
+    } finally {
+      setIsExporting(false);
+    }
+  }, [selectedFile, isExporting, exportSettings, upsertJob, showToast, setScreen]);
+
+  // Keyboard shortcut Ctrl + Enter
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+        if (!isCheckAction && selectedFile && !isExporting) {
+          e.preventDefault();
+          handleExport();
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [handleExport, isCheckAction, selectedFile, isExporting]);
+
+  if (isCheckAction) {
+    return (
+      <div className="mt-auto flex flex-col gap-3 pt-3">
+        <Button
+          variant="primary"
+          onClick={handleSaveReport}
+          className="w-full h-12 rounded-[12px] text-[14px] font-medium"
+        >
+          {S.output.saveReport}
+        </Button>
+      </div>
+    );
+  }
+
+  const isNothingToChange = planSummary?.nothing_to_change ?? false;
+
+  return (
+    <div className="mt-auto flex flex-col gap-3 pt-3">
+      {isNothingToChange ? (
+        <Button
+          variant="secondary"
+          onClick={handleExport}
+          disabled={!selectedFile || isExporting}
+          className="w-full h-12 rounded-[12px] text-[14px] font-medium"
+        >
+          {S.output.copyAnyway}
+        </Button>
+      ) : (
+        <button
+          type="button"
+          onClick={handleExport}
+          disabled={!selectedFile || isExporting}
+          className="w-full h-12 rounded-[12px] bg-ivory text-[#121212] text-[14px] font-medium flex items-center justify-center gap-3 transition-colors duration-140 hover:brightness-[1.04] active:brightness-[0.96] disabled:bg-disabled-bg disabled:text-text-faint disabled:cursor-not-allowed select-none cursor-pointer focus-visible:outline-2 focus-visible:outline-ivory focus-visible:outline-offset-2"
+        >
+          <span>{S.output.export}</span>
+          <span className="font-mono text-[11px] px-1.5 py-0.5 rounded-[5px] bg-[#E2DCD0] text-[#5B574F] font-normal">
+            Ctrl ⏎
+          </span>
+        </button>
+      )}
+
+      {/* Footer */}
+      <p className="text-[12px] text-text-muted text-center m-0 leading-normal">
+        Saved to{' '}
+        <button
+          type="button"
+          onClick={handleChangeFolder}
+          className="underline underline-offset-2 hover:text-text cursor-pointer transition-colors"
+          title={outputDir}
+        >
+          {shortFolder}
+        </button>{' '}
+        · your original is never touched
+      </p>
+    </div>
+  );
+};

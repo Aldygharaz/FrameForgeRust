@@ -282,6 +282,298 @@ pub async fn reset_profiles(
     Ok(summaries)
 }
 
+// ---------------- Export & Job Commands ----------------
+
+#[tauri::command]
+pub async fn build_plan(
+    state: tauri::State<'_, AppState>,
+    file_id: String,
+    settings: ff_core::types::ExportSettings,
+) -> Result<ff_core::types::PlanSummary, AppError> {
+    let file = state.files.get_file(&file_id).await.ok_or_else(|| {
+        AppError::new(
+            ErrorCode::Unreadable,
+            "File not found.",
+            Some(file_id.clone()),
+        )
+    })?;
+
+    let reg = state.profiles.read().await;
+    let profile = reg.get_profile(&settings.profile_id).ok_or_else(|| {
+        AppError::new(
+            ErrorCode::ProfileInvalid,
+            "Profile not found.",
+            Some(settings.profile_id.clone()),
+        )
+    })?;
+
+    let reserved = std::collections::HashSet::new();
+    let plan_ctx = ff_core::plan::PlanCtx {
+        reserved_paths: &reserved,
+        preview_hash: None,
+        temp_jobs_dir: None,
+    };
+
+    let tools = {
+        let lock = state.tools.read().await;
+        lock.clone().unwrap_or_else(|| ff_core::types::ToolsStatus {
+            ffmpeg: None,
+            ffprobe: None,
+            encoders: Vec::new(),
+            filters: Vec::new(),
+            ok: true,
+            problem: None,
+        })
+    };
+
+    let built = ff_core::build_plan(&file, profile, &settings, &tools, &plan_ctx)?;
+    Ok(built.summary)
+}
+
+#[tauri::command]
+pub async fn enqueue_export(
+    state: tauri::State<'_, AppState>,
+    file_id: String,
+    settings: ff_core::types::ExportSettings,
+) -> Result<ff_core::types::Job, AppError> {
+    let file = state.files.get_file(&file_id).await.ok_or_else(|| {
+        AppError::new(
+            ErrorCode::Unreadable,
+            "File not found.",
+            Some(file_id.clone()),
+        )
+    })?;
+
+    let reg = state.profiles.read().await;
+    state.jobs.enqueue(&file, &reg, settings).await
+}
+
+#[tauri::command]
+pub async fn list_jobs(
+    state: tauri::State<'_, AppState>,
+) -> Result<Vec<ff_core::types::Job>, AppError> {
+    Ok(state.jobs.list_jobs().await)
+}
+
+#[tauri::command]
+pub async fn cancel_job(state: tauri::State<'_, AppState>, job_id: String) -> Result<(), AppError> {
+    state.jobs.cancel_job(&job_id).await
+}
+
+#[tauri::command]
+pub async fn retry_job(
+    state: tauri::State<'_, AppState>,
+    job_id: String,
+) -> Result<ff_core::types::Job, AppError> {
+    let old_job = {
+        let guard = state.jobs.jobs.read().await;
+        guard.get(&job_id).cloned().ok_or_else(|| {
+            AppError::new(ErrorCode::Internal, "Job not found", Some(job_id.clone()))
+        })?
+    };
+
+    let file = state
+        .files
+        .get_file(&old_job.file_id)
+        .await
+        .ok_or_else(|| {
+            AppError::new(
+                ErrorCode::Unreadable,
+                "Source file not found",
+                Some(old_job.file_id),
+            )
+        })?;
+
+    let reg = state.profiles.read().await;
+    state.jobs.enqueue(&file, &reg, old_job.settings).await
+}
+
+#[tauri::command]
+pub async fn remove_job(state: tauri::State<'_, AppState>, job_id: String) -> Result<(), AppError> {
+    state.jobs.remove_job(&job_id).await
+}
+
+#[tauri::command]
+pub async fn clear_finished(state: tauri::State<'_, AppState>) -> Result<(), AppError> {
+    state.jobs.clear_finished().await
+}
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ReportTarget {
+    File { file_id: String, profile_id: String },
+    Job { job_id: String },
+}
+
+#[tauri::command]
+pub async fn save_report(
+    state: tauri::State<'_, AppState>,
+    target: ReportTarget,
+    path: String,
+) -> Result<(), AppError> {
+    let content = match target {
+        ReportTarget::File {
+            file_id,
+            profile_id,
+        } => {
+            let file = state.files.get_file(&file_id).await.ok_or_else(|| {
+                AppError::new(
+                    ErrorCode::Unreadable,
+                    "File not found",
+                    Some(file_id.clone()),
+                )
+            })?;
+            let reg = state.profiles.read().await;
+            let profile = reg.get_profile(&profile_id).ok_or_else(|| {
+                AppError::new(
+                    ErrorCode::ProfileInvalid,
+                    "Profile not found",
+                    Some(profile_id.clone()),
+                )
+            })?;
+            let report = {
+                let cache = state.compat_cache.read().await;
+                cache.get(&(file_id.clone(), profile_id.clone())).cloned()
+            };
+
+            let mut txt = format!(
+                "FRAMEFORGE INSPECTION & COMPATIBILITY REPORT\n\
+                 ==========================================\n\n\
+                 File: {}\n\
+                 Path: {}\n\
+                 Size: {} bytes\n\
+                 Destination: {}\n\n",
+                file.name, file.path, file.size_bytes, profile.name
+            );
+
+            if let Some(rep) = report {
+                txt.push_str(&format!("Readiness: {:?}\n\nCHECKS:\n", rep.readiness));
+                for c in &rep.checks {
+                    let comp = match (&c.actual, &c.expected) {
+                        (Some(a), Some(e)) => format!(" ({} -> {})", a, e),
+                        (Some(a), None) => format!(" ({})", a),
+                        _ => String::new(),
+                    };
+                    txt.push_str(&format!(
+                        "- [{:?}] {}{}: {}\n",
+                        c.status, c.label, comp, c.explanation
+                    ));
+                }
+            }
+            txt
+        }
+        ReportTarget::Job { job_id } => {
+            let guard = state.jobs.jobs.read().await;
+            let job = guard
+                .get(&job_id)
+                .ok_or_else(|| AppError::new(ErrorCode::Internal, "Job not found", Some(job_id)))?;
+
+            let mut txt = format!(
+                "FRAMEFORGE EXPORT REPORT\n\
+                 ========================\n\n\
+                 Job ID: {}\n\
+                 Source: {}\n\
+                 Output: {}\n\
+                 Destination: {}\n\
+                 State: {:?}\n\
+                 Created: {}\n",
+                job.id,
+                job.source_path,
+                job.plan.output_path,
+                job.profile_name,
+                job.state,
+                job.created_at
+            );
+
+            if let Some(r) = &job.report {
+                txt.push_str("\nCOMPARE:\n");
+                for row in &r.compare {
+                    txt.push_str(&format!(
+                        "- {}: {} -> {}\n",
+                        row.label, row.before, row.after
+                    ));
+                }
+                txt.push_str("\nVALIDATION CHECKS:\n");
+                for val in &r.validation {
+                    txt.push_str(&format!(
+                        "- [{:?}] {}: {}\n",
+                        val.result,
+                        val.label,
+                        val.detail.as_deref().unwrap_or("Pass")
+                    ));
+                }
+                if !r.notes.is_empty() {
+                    txt.push_str("\nNOTES:\n");
+                    for n in &r.notes {
+                        txt.push_str(&format!("- {}\n", n));
+                    }
+                }
+            }
+            txt
+        }
+    };
+
+    std::fs::write(&path, content).map_err(AppError::from)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn reveal_in_folder(path: String) -> Result<(), AppError> {
+    tauri_plugin_opener::reveal_item_in_dir(path).map_err(AppError::internal)
+}
+
+#[tauri::command]
+pub async fn retest_encoders(
+    state: tauri::State<'_, AppState>,
+) -> Result<Vec<ff_core::types::EncoderInfo>, AppError> {
+    let (ffmpeg_path, current_encoders) = {
+        let lock = state.tools.read().await;
+        let t = lock.as_ref().ok_or_else(|| {
+            AppError::new(ErrorCode::ToolsMissing, "Tools not detected yet.", None)
+        })?;
+        let ff_path = t
+            .ffmpeg
+            .as_ref()
+            .map(|f| PathBuf::from(&f.path))
+            .unwrap_or_else(|| PathBuf::from("ffmpeg"));
+        (ff_path, t.encoders.clone())
+    };
+
+    let tested = ff_core::retest_encoders(&ffmpeg_path, &current_encoders).await;
+    {
+        let mut lock = state.tools.write().await;
+        if let Some(t) = lock.as_mut() {
+            t.encoders = tested.clone();
+        }
+    }
+    Ok(tested)
+}
+
+#[tauri::command]
+pub async fn get_settings(
+    state: tauri::State<'_, AppState>,
+) -> Result<ff_core::types::AppSettings, AppError> {
+    let guard = state.settings.read().await;
+    Ok(guard.clone())
+}
+
+#[tauri::command]
+pub async fn save_settings(
+    state: tauri::State<'_, AppState>,
+    settings: ff_core::types::AppSettings,
+) -> Result<ff_core::types::AppSettings, AppError> {
+    let mut guard = state.settings.write().await;
+    *guard = settings.clone();
+
+    // Persist to config_dir/settings.json
+    let settings_file = state.paths.config_dir.join("settings.json");
+    if let Ok(json) = serde_json::to_string_pretty(&settings) {
+        let _ = std::fs::write(settings_file, json);
+    }
+
+    Ok(settings)
+}
+
 #[derive(Serialize, Clone)]
 pub struct CompatAllEventPayload {
     pub file_id: String,

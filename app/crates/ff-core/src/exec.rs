@@ -71,16 +71,31 @@ pub async fn run_capture(
 /// Maps FFmpeg/FFprobe stderr output to typed AppError.
 pub fn map_error(stderr: &str) -> AppError {
     let lower = stderr.to_lowercase();
-    if lower.contains("no space left on device") || lower.contains("not enough space") {
+    if lower.contains("no space left on device")
+        || lower.contains("not enough space")
+        || lower.contains("os error 112")
+    {
         AppError::new(
             ErrorCode::DiskFull,
             "The output drive ran out of space.",
             Some(stderr.to_string()),
         )
-    } else if lower.contains("permission denied") {
+    } else if lower.contains("permission denied") || lower.contains("os error 5") {
         AppError::new(
             ErrorCode::PermissionDenied,
             "FrameForge can't write to this folder.",
+            Some(stderr.to_string()),
+        )
+    } else if lower.contains("file name too long") || lower.contains("os error 206") {
+        AppError::new(
+            ErrorCode::PathTooLong,
+            "Output path is too long.",
+            Some(stderr.to_string()),
+        )
+    } else if lower.contains("moov atom not found") {
+        AppError::new(
+            ErrorCode::Unreadable,
+            "moov atom not found — file is incomplete or corrupt.",
             Some(stderr.to_string()),
         )
     } else if lower.contains("invalid data found when processing input") {
@@ -90,7 +105,12 @@ pub fn map_error(stderr: &str) -> AppError {
             Some(stderr.to_string()),
         )
     } else if lower.contains("unknown encoder")
+        || lower.contains("encoder not found")
         || lower.contains("cannot load nvcuda.dll")
+        || lower.contains("no nvenc capable devices")
+        || lower.contains("openencodesessionex failed")
+        || lower.contains("amf")
+        || lower.contains("mfx")
         || lower.contains("error while opening encoder")
     {
         AppError::new(
@@ -110,6 +130,125 @@ pub fn map_error(stderr: &str) -> AppError {
             "Something went wrong.",
             Some(stderr.to_string()),
         )
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ProgressTick {
+    pub out_time_s: f64,
+    pub speed: Option<f32>,
+    pub ended: bool,
+}
+
+#[derive(Debug)]
+pub enum RunError {
+    Cancelled,
+    Failed {
+        code: i32,
+        stderr_tail: Vec<String>,
+        app_error: AppError,
+    },
+}
+
+pub async fn run_streaming(
+    ffmpeg: &Path,
+    args: &[String],
+    cancel: tokio_util::sync::CancellationToken,
+    mut on_tick: impl FnMut(ProgressTick) + Send,
+) -> Result<(), RunError> {
+    let mut child = command(ffmpeg)
+        .args(args)
+        .spawn()
+        .map_err(|e| RunError::Failed {
+            code: -1,
+            stderr_tail: vec![e.to_string()],
+            app_error: AppError::from(e),
+        })?;
+
+    let stdout = child.stdout.take().ok_or_else(|| RunError::Failed {
+        code: -1,
+        stderr_tail: vec!["Could not capture stdout".into()],
+        app_error: AppError::internal("Could not capture stdout"),
+    })?;
+
+    let stderr = child.stderr.take().ok_or_else(|| RunError::Failed {
+        code: -1,
+        stderr_tail: vec!["Could not capture stderr".into()],
+        app_error: AppError::internal("Could not capture stderr"),
+    })?;
+
+    let tail = std::sync::Arc::new(std::sync::Mutex::new(
+        std::collections::VecDeque::with_capacity(50),
+    ));
+    let tail_w = tail.clone();
+
+    let err_task = tokio::spawn(async move {
+        use tokio::io::AsyncBufReadExt;
+        let mut lines = tokio::io::BufReader::new(stderr).lines();
+        while let Ok(Some(l)) = lines.next_line().await {
+            let mut t = tail_w.lock().unwrap();
+            if t.len() >= 50 {
+                t.pop_front();
+            }
+            t.push_back(l);
+        }
+    });
+
+    use tokio::io::AsyncBufReadExt;
+    let mut lines = tokio::io::BufReader::new(stdout).lines();
+    let mut cur = ProgressTick {
+        out_time_s: 0.0,
+        speed: None,
+        ended: false,
+    };
+
+    loop {
+        tokio::select! {
+            _ = cancel.cancelled() => {
+                let _ = child.kill().await;
+                let _ = err_task.await;
+                return Err(RunError::Cancelled);
+            }
+            line = lines.next_line() => match line {
+                Ok(Some(l)) => {
+                    if let Some(v) = l.strip_prefix("out_time_us=") {
+                        if let Ok(us) = v.trim().parse::<i64>() {
+                            if us >= 0 {
+                                cur.out_time_s = us as f64 / 1_000_000.0;
+                            }
+                        }
+                    } else if let Some(v) = l.strip_prefix("speed=") {
+                        cur.speed = v.trim().trim_end_matches('x').parse().ok();
+                    } else if let Some(v) = l.strip_prefix("progress=") {
+                        cur.ended = v.trim() == "end";
+                        on_tick(cur);
+                    }
+                }
+                _ => break,
+            }
+        }
+    }
+
+    let status = child.wait().await.map_err(|e| RunError::Failed {
+        code: -1,
+        stderr_tail: vec![e.to_string()],
+        app_error: AppError::from(e),
+    })?;
+
+    let _ = err_task.await;
+    let code = status.code().unwrap_or(-1);
+
+    if status.success() {
+        Ok(())
+    } else {
+        let stderr_lines: Vec<String> = tail.lock().unwrap().iter().cloned().collect();
+        let stderr_joined = stderr_lines.join("\n");
+        let app_error = map_error(&stderr_joined);
+        Err(RunError::Failed {
+            code,
+            stderr_tail: stderr_lines,
+            app_error,
+        })
     }
 }
 

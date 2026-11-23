@@ -16,7 +16,7 @@ pub fn run() {
             let guard = state::init_logging(&paths.log_dir);
             std::mem::forget(guard);
             tracing::info!("FrameForge starting up");
-            app.manage(state::AppState::new(paths));
+            app.manage(state::AppState::new(app.handle().clone(), paths));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -33,6 +33,18 @@ pub fn run() {
             commands::export_profile,
             commands::set_profile_flags,
             commands::reset_profiles,
+            commands::build_plan,
+            commands::enqueue_export,
+            commands::list_jobs,
+            commands::cancel_job,
+            commands::retry_job,
+            commands::remove_job,
+            commands::clear_finished,
+            commands::save_report,
+            commands::reveal_in_folder,
+            commands::retest_encoders,
+            commands::get_settings,
+            commands::save_settings,
         ])
         .run(tauri::generate_context!())
         .expect("error while running FrameForge");

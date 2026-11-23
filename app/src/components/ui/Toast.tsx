@@ -13,7 +13,7 @@ export const Toast: FC<ToastProps> = ({ text, action, onDismiss }) => {
   return (
     <div
       role="status"
-      className="fixed bottom-6 right-6 z-50 flex items-center gap-4 rounded-card bg-ivory px-4 py-3 text-ivory-ink shadow-2xl select-none"
+      className="fixed bottom-[28px] left-1/2 -translate-x-1/2 z-50 flex items-center gap-4 rounded-[12px] bg-ivory px-4 py-3 text-[#121212] shadow-2xl select-none"
     >
       <span className="text-[13px] font-medium">{text}</span>
       {action && (

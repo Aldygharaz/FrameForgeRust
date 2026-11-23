@@ -1030,6 +1030,7 @@ dependencies = [
 name = "ff-core"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "indexmap 2.14.2",
  "serde",
  "serde_json",

@@ -3,12 +3,13 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
+use tauri::Emitter;
 use tauri::Manager;
 use tokio::sync::RwLock;
 
 use ff_core::{
-    types::{CompatReport, ToolsStatus},
-    FileRegistry, ProfileRegistry,
+    types::{AppSettings, CompatReport, Job, ToolsStatus},
+    FileRegistry, JobManager, ProfileRegistry,
 };
 
 #[allow(dead_code)]
@@ -68,13 +69,42 @@ pub struct AppState {
     pub files: Arc<FileRegistry>,
     pub profiles: Arc<RwLock<ProfileRegistry>>,
     pub compat_cache: Arc<RwLock<HashMap<(String, String), CompatReport>>>,
+    pub jobs: Arc<JobManager>,
+    pub settings: Arc<RwLock<AppSettings>>,
 }
 
 impl AppState {
-    pub fn new(paths: AppPaths) -> Self {
+    pub fn new<R: tauri::Runtime>(app: tauri::AppHandle<R>, paths: AppPaths) -> Self {
         let mut profiles = ProfileRegistry::new();
         let user_prof_dir = paths.config_dir.join("profiles");
         let _ = profiles.load_user_profiles(&user_prof_dir);
+
+        let app_handle = app.clone();
+        let emit_job = Arc::new(move |job: &Job| {
+            let _ = app_handle.emit("job://updated", job);
+        });
+
+        let default_output_dir = paths.video_dir.join("FrameForge");
+        let _ = std::fs::create_dir_all(&default_output_dir);
+        let default_settings = AppSettings {
+            output_dir: default_output_dir.to_string_lossy().to_string(),
+            ..Default::default()
+        };
+
+        let cache_jobs_dir = paths.cache_dir.join("jobs");
+        let _ = std::fs::create_dir_all(&cache_jobs_dir);
+
+        // FFmpeg paths from sidecar or PATH
+        let ffmpeg_path = PathBuf::from("ffmpeg");
+        let ffprobe_path = PathBuf::from("ffprobe");
+
+        let job_manager = Arc::new(JobManager::new(
+            default_settings.max_concurrent_jobs as usize,
+            ffmpeg_path,
+            ffprobe_path,
+            cache_jobs_dir,
+            emit_job,
+        ));
 
         Self {
             paths: Arc::new(paths),
@@ -83,6 +113,8 @@ impl AppState {
             files: Arc::new(FileRegistry::new()),
             profiles: Arc::new(RwLock::new(profiles)),
             compat_cache: Arc::new(RwLock::new(HashMap::new())),
+            jobs: job_manager,
+            settings: Arc::new(RwLock::new(default_settings)),
         }
     }
 }

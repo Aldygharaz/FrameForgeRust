@@ -326,3 +326,110 @@ Masalah tersisa / keputusan yang aku ambil sendiri:
 Cara jalanin:
   cd app; npm run tauri dev
 
+## Fase 4 — Standard Optimization & Export — SELESAI
+Yang dikerjakan:
+- Plan builder di ff-core (`crates/ff-core/src/plan/`):
+  - target.rs: Menghitung target size (A10.1) tanpa upscaling resolusi, scaling proporsional dari dimensi rekomendasi profile, dan kustom W/H genap.
+  - decision.rs: Keputusan stream copy vs re-encode video (A10.2) dan audio (A10.3), penentuan mode ekspor Remux / Mixed / Encode (A10.4), serta deteksi nothing-to-change.
+  - filters.rs: Perakitan filter graph A11 berurutan (deinterlace -> deblock -> denoise -> sar -> canvas fit/crop/blur -> sharpen -> color -> format yuv420p).
+  - naming.rs: Resolusi nama file output (A10.6), sanitasi reserved Windows names (CON, PRN, AUX, NUL, COM1-9, LPT1-9), pencegahan tabrakan dengan input file dan file yang sudah ada (_2, _3).
+  - bullets.rs: Pembuatan bullet penjelasan dinamis "What will happen" (A10.5) maksimal 3 baris.
+  - estimate.rs & hash.rs: Estimasi ukuran file (A12) dan pembuatan hash kanonikal pengaturan ekspor (A10.7).
+  - args.rs: Pembuat argumen FFmpeg lengkap untuk 1-pass dan 2-pass (CRF & target size).
+- Runner & Execution (`crates/ff-core/src/exec.rs`):
+  - `run_streaming`: Eksekusi FFmpeg asinkron dengan parsing stdout `-progress pipe:1`, ring buffer stderr 50 baris di tokio task terpisah agar pipe tidak deadlock, serta CancellationToken untuk pembatalan aman.
+  - `map_error`: Pemetaan kode error A14 (DiskFull, PermissionDenied, PathTooLong, EncoderFailed, FilterUnavailable, Unreadable, NotAVideo).
+- Job Manager & State Machine (`crates/ff-core/src/jobs/`):
+  - Bounded queue (256 antrean) dengan semafor konkurensi (`max_concurrent_jobs`).
+  - State machine transisi resmi A16 (Queued -> Preparing -> Encoding -> Validating -> Done / DoneWithWarnings / Failed / Cancelled).
+  - Pembersihan otomatis file parsial `.ffpart` saat pembatalan atau kegagalan, dan atomic rename saat berhasil.
+  - Throttling progress event (250 ms) ke frontend.
+- Validator (`crates/ff-core/src/validate.rs`):
+  - Inspeksi output `.ffpart` dengan ffprobe dan verifikasi A17 terhadap spesifikasi yang direncanakan (resolusi, codec, keberadaan audio, toleransi durasi, faststart).
+  - Pembuatan tabel komparasi In -> Out (`CompareRow`) dan catatan jujur jika terjadi upscaling atau fallback HW -> CPU.
+- Hardware Encoders (`crates/ff-core/src/hw.rs`):
+  - `retest_encoders`: Smoke-testing enkoder hardware (NVENC, AMF, QSV) menggunakan 1 detik testsrc2.
+- Tauri Commands & State (`src-tauri`):
+  - Commands baru: `build_plan`, `enqueue_export`, `list_jobs`, `cancel_job`, `retry_job`, `remove_job`, `clear_finished`, `save_report`, `reveal_in_folder`, `retest_encoders`, `get_settings`, `save_settings`.
+- UI & Frontend (`app/src/`):
+  - `ActionSegment.tsx`: Segmen kontrol 2-opsi ("Check" / "Optimize") dengan hint kontekstual.
+  - `CanvasSection.tsx`: 6 tile grid aspect ratio (Orig. dengan orientasi asli source, 16:9, 9:16, 1:1, 4:5, Custom), kontrol 3-opsi Fit / Crop / Blur saat bentuk berbeda, peringatan pemotongan crop %, dan input kustom W/H dengan validasi genap 144–4096.
+  - `AdvancedDisclosure.tsx`: Menu lanjutan yang dapat dilipat untuk memilih Video Codec (H.264 / HEVC / AV1), Mode Kualitas (Balanced / High / Small), toggle Force CFR, Deinterlace (Auto / On / Off), dan Mode Audio (Auto / Copy / AAC).
+  - `PlanBox.tsx`: Kotak ringkasan "What will happen" dengan bullet poin emas dari Rust, estimasi ukuran file, dan nama file output.
+  - `ExportActions.tsx`: Tombol aksi primer Export (atau Copy anyway jika nothing to change) dengan hint keyboard `Ctrl ⏎`, shortcut global `Ctrl+Enter`, picker folder output dengan dialog native, dan tombol Save report untuk aksi Check.
+  - `Toast.tsx`: Toast notifikasi di tengah bawah jendela dengan tautan "View" ke Queue.
+  - `Rail.tsx`: Titik emas indikator di tab Queue jika ada ekspor yang sedang berjalan (Preparing, Encoding, Validating).
+  - `QueueScreen.tsx`, `JobRow.tsx`, `JobDetail.tsx`: Halaman Queue lengkap dengan counter (waiting, done, failed), pembersihan ekspor selesai, bilah progress encoding real-time dengan speed & ETA, tombol cancel/retry/remove, serta panel detail laporan verifikasi In -> Out dan panel kegagalan dengan error mapping & log stderr FFmpeg.
+
+File yang dibuat/diubah:
+- app/crates/ff-core/Cargo.toml
+- app/crates/ff-core/src/lib.rs
+- app/crates/ff-core/src/exec.rs
+- app/crates/ff-core/src/hw.rs
+- app/crates/ff-core/src/types/mod.rs
+- app/crates/ff-core/src/types/media.rs
+- app/crates/ff-core/src/types/plan.rs
+- app/crates/ff-core/src/types/job.rs
+- app/crates/ff-core/src/types/settings.rs
+- app/crates/ff-core/src/plan/mod.rs
+- app/crates/ff-core/src/plan/target.rs
+- app/crates/ff-core/src/plan/decision.rs
+- app/crates/ff-core/src/plan/filters.rs
+- app/crates/ff-core/src/plan/naming.rs
+- app/crates/ff-core/src/plan/bullets.rs
+- app/crates/ff-core/src/plan/estimate.rs
+- app/crates/ff-core/src/plan/hash.rs
+- app/crates/ff-core/src/plan/args.rs
+- app/crates/ff-core/src/jobs/mod.rs
+- app/crates/ff-core/src/validate.rs
+- app/src-tauri/src/commands.rs
+- app/src-tauri/src/lib.rs
+- app/src-tauri/src/state.rs
+- app/src/types/*.ts (ts-rs generated)
+- app/src/store/index.ts
+- app/src/lib/tauri.ts
+- app/src/app/useTauriEvents.ts
+- app/src/app/Rail.tsx
+- app/src/components/ui/Toast.tsx
+- app/src/screens/check/CheckScreen.tsx
+- app/src/screens/check/ActionSegment.tsx
+- app/src/screens/check/CanvasSection.tsx
+- app/src/screens/check/AdvancedDisclosure.tsx
+- app/src/screens/check/PlanBox.tsx
+- app/src/screens/check/ExportActions.tsx
+- app/src/screens/queue/QueueScreen.tsx
+- app/src/screens/queue/JobRow.tsx
+- app/src/screens/queue/JobDetail.tsx
+- docs/PROGRESS.md
+
+Tes (perintah asli + hasil asli, dipotong):
+- `cargo test --workspace` → 124 passed; 0 failed; 4 ignored
+- `cargo clippy --workspace -- -D warnings` → clean (0 warnings, exit code 0)
+- `cargo fmt --all --check` → clean (exit code 0)
+- `npm --prefix app test` → 10 passed; 0 failed (vitest)
+- `npm --prefix app run build` → clean (tsc + vite build dist 341.68 kB, exit code 0)
+- `tasklist | findstr ffmpeg` → empty (no orphan child processes)
+
+Yang perlu Bos cek manual (klik-klik):
+1. Jalankan `cd app; npm run tauri dev`.
+2. Masukkan video uji (misal `app/testdata/h264_1080x1920_30_vertical.mp4`).
+3. Di kolom kanan:
+   - Pilih action "Optimize", pilih destination Instagram Reels (akan remux karena sudah cocok).
+   - Lihat "What will happen": tertulis remux, fast start on, picture quality identical to original.
+   - Klik tombol "Export" (atau tekan Ctrl+Enter). Toast "Added to queue" muncul di tengah bawah.
+4. Buka tab Queue (atau klik "View" pada toast):
+   - Lihat job berjalan: dari preparing -> encoding -> validating -> verified (titik hijau).
+   - Di panel kanan, lihat laporan perbandingan In -> Out (Resolution, Codec, FPS, Audio, Size) dan semua checks yang lulus.
+   - Klik tombol "Show in folder" untuk memastikan file video hasil tersimpan di folder FrameForge dan bisa diputar.
+5. Coba ekspor video dengan Canvas 16:9 + Blur ke YouTube:
+   - Video akan di-reencode ke 1920x1080 dengan latar belakang blur.
+   - Coba batalkan di tengah jalan dengan tombol "Cancel": status menjadi Cancelled dan file `.ffpart` langsung terhapus bersih dari folder tujuan.
+
+Masalah tersisa / keputusan yang aku ambil sendiri:
+- Sesuai spesifikasi PHASE-4 Step 7, segmen Enhance pada ActionSegment disembunyikan untuk sementara dan baru akan dibuka di Fase 5 saat filter AI/enhancement diimplementasikan, sehingga kontrol UI tetap 100% fungsional tanpa dead button.
+- Default export settings disinkronkan langsung dengan default output directory dari AppSettings (`Videos/FrameForge`).
+
+Cara jalanin:
+  cd app; npm run tauri dev
+
+

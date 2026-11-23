@@ -1,13 +1,19 @@
 pub mod compat;
+pub mod job;
 pub mod media;
+pub mod plan;
 pub mod profile;
 pub mod quality;
+pub mod settings;
 pub mod tools;
 
 pub use compat::*;
+pub use job::*;
 pub use media::*;
+pub use plan::*;
 pub use profile::*;
 pub use quality::*;
+pub use settings::*;
 pub use tools::*;
 
 #[cfg(test)]
@@ -54,5 +60,32 @@ mod tests {
         let _ = CompatSummary::export();
         let _ = RuleInfo::export();
         let _ = ProfileDetail::export();
+
+        let _ = Action::export();
+        let _ = Canvas::export();
+        let _ = Fit::export();
+        let _ = EnhancePreset::export();
+        let _ = Strength::export();
+        let _ = DenoiseKind::export();
+        let _ = EnhanceSettings::export();
+        let _ = QualityMode::export();
+        let _ = VideoCodecChoice::export();
+        let _ = AudioChoice::export();
+        let _ = EncoderChoice::export();
+        let _ = ExportSettings::export();
+        let _ = PlanMode::export();
+        let _ = EstimateBasis::export();
+        let _ = SizeEstimate::export();
+        let _ = PlanSummary::export();
+
+        let _ = JobState::export();
+        let _ = ValidationResult::export();
+        let _ = ValidationCheck::export();
+        let _ = CompareRow::export();
+        let _ = ExportReport::export();
+        let _ = Job::export();
+
+        let _ = Theme::export();
+        let _ = AppSettings::export();
     }
 }

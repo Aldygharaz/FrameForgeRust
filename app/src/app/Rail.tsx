@@ -5,6 +5,11 @@ import { S } from '../strings';
 
 export const Rail: FC = () => {
   const { screen, setScreen } = useStore();
+  const jobs = useStore((s) => s.jobs);
+
+  const hasRunningJobs = Object.values(jobs).some(
+    (j) => j.state === 'preparing' || j.state === 'encoding' || j.state === 'validating'
+  );
 
   const navItems: { id: Screen; label: string; icon: ReactNode; hasBadge?: boolean }[] = [
     {
@@ -34,7 +39,7 @@ export const Rail: FC = () => {
       id: 'queue',
       label: S.nav.queue,
       icon: <List size={18} strokeWidth={1.6} />,
-      hasBadge: false, // In later phases, true when any job is running
+      hasBadge: hasRunningJobs,
     },
     {
       id: 'profiles',

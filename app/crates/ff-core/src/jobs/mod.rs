@@ -1,0 +1,682 @@
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Instant;
+
+use indexmap::IndexMap;
+use tokio::sync::{mpsc, Mutex, RwLock, Semaphore};
+use tokio_util::sync::CancellationToken;
+
+use crate::error::{AppError, ErrorCode};
+use crate::exec::{run_streaming, ProgressTick, RunError};
+use crate::plan::{build_plan, PlanCtx};
+use crate::profiles::ProfileRegistry;
+use crate::types::{EncoderChoice, ExportSettings, FileEntry, Job, JobState, ValidationResult};
+use crate::validate::validate_output;
+
+pub type JobEmitter = Arc<dyn Fn(&Job) + Send + Sync>;
+
+pub struct JobManager {
+    pub jobs: Arc<RwLock<IndexMap<String, Job>>>,
+    tx: mpsc::Sender<String>,
+    cancels: Arc<Mutex<HashMap<String, CancellationToken>>>,
+    #[allow(dead_code)]
+    sem: Arc<Semaphore>,
+    emit: JobEmitter,
+    ffmpeg_path: PathBuf,
+    ffprobe_path: PathBuf,
+    cache_jobs_dir: PathBuf,
+}
+
+impl JobManager {
+    pub fn new(
+        max_concurrent: usize,
+        ffmpeg_path: PathBuf,
+        ffprobe_path: PathBuf,
+        cache_jobs_dir: PathBuf,
+        emit: JobEmitter,
+    ) -> Self {
+        let (tx, mut rx) = mpsc::channel::<String>(256);
+        let jobs = Arc::new(RwLock::new(IndexMap::new()));
+        let cancels = Arc::new(Mutex::new(HashMap::new()));
+        let sem = Arc::new(Semaphore::new(max_concurrent.max(1)));
+
+        let jobs_clone = jobs.clone();
+        let cancels_clone = cancels.clone();
+        let sem_clone = sem.clone();
+        let emit_clone = emit.clone();
+        let ffmpeg_clone = ffmpeg_path.clone();
+        let ffprobe_clone = ffprobe_path.clone();
+        let cache_dir_clone = cache_jobs_dir.clone();
+
+        // Worker dispatcher loop
+        tokio::spawn(async move {
+            while let Some(job_id) = rx.recv().await {
+                let permit = match sem_clone.clone().acquire_owned().await {
+                    Ok(p) => p,
+                    Err(_) => break, // Channel closed
+                };
+
+                let jobs_ref = jobs_clone.clone();
+                let cancels_ref = cancels_clone.clone();
+                let emit_ref = emit_clone.clone();
+                let ffmpeg = ffmpeg_clone.clone();
+                let ffprobe = ffprobe_clone.clone();
+                let cache_dir = cache_dir_clone.clone();
+
+                tokio::spawn(async move {
+                    let _permit = permit; // drops on function exit
+                    Self::run_job(
+                        job_id,
+                        jobs_ref,
+                        cancels_ref,
+                        ffmpeg,
+                        ffprobe,
+                        cache_dir,
+                        emit_ref,
+                    )
+                    .await;
+                });
+            }
+        });
+
+        Self {
+            jobs,
+            tx,
+            cancels,
+            sem,
+            emit,
+            ffmpeg_path,
+            ffprobe_path,
+            cache_jobs_dir,
+        }
+    }
+
+    pub async fn enqueue(
+        &self,
+        file: &FileEntry,
+        profile_registry: &ProfileRegistry,
+        settings: ExportSettings,
+    ) -> Result<Job, AppError> {
+        let profile = profile_registry
+            .get_profile(&settings.profile_id)
+            .ok_or_else(|| {
+                AppError::new(
+                    ErrorCode::ProfileInvalid,
+                    "Destination profile not found.",
+                    Some(settings.profile_id.clone()),
+                )
+            })?;
+
+        // Collect reserved output paths from existing queued/running jobs
+        let reserved_paths: HashSet<PathBuf> = {
+            let guard = self.jobs.read().await;
+            guard
+                .values()
+                .filter(|j| {
+                    matches!(
+                        j.state,
+                        JobState::Queued
+                            | JobState::Preparing
+                            | JobState::Encoding
+                            | JobState::Validating
+                    )
+                })
+                .map(|j| PathBuf::from(&j.plan.output_path))
+                .collect()
+        };
+
+        let temp_job_id = uuid::Uuid::new_v4().to_string();
+        let job_tmp_dir = self.cache_jobs_dir.join(&temp_job_id);
+
+        let plan_ctx = PlanCtx {
+            reserved_paths: &reserved_paths,
+            preview_hash: None,
+            temp_jobs_dir: Some(&job_tmp_dir),
+        };
+
+        let tools = crate::types::ToolsStatus {
+            ffmpeg: Some(crate::types::ToolInfo {
+                path: self.ffmpeg_path.to_string_lossy().to_string(),
+                version: "7.0".into(),
+                is_master_build: false,
+                configuration: String::new(),
+            }),
+            ffprobe: Some(crate::types::ToolInfo {
+                path: self.ffprobe_path.to_string_lossy().to_string(),
+                version: "7.0".into(),
+                is_master_build: false,
+                configuration: String::new(),
+            }),
+            encoders: Vec::new(),
+            filters: Vec::new(),
+            ok: true,
+            problem: None,
+        };
+
+        let built = build_plan(file, profile, &settings, &tools, &plan_ctx)?;
+
+        if built.summary.needs_preview {
+            return Err(AppError::new(
+                ErrorCode::PreviewOutdated,
+                "Preview first — enhancement must be checked on real frames.",
+                None,
+            ));
+        }
+
+        let job = Job {
+            id: temp_job_id.clone(),
+            file_id: file.id.clone(),
+            source_path: file.path.clone(),
+            source_stem: file.name.clone(),
+            thumb_path: file.thumb_path.clone(),
+            profile_id: settings.profile_id.clone(),
+            profile_name: profile.name.clone(),
+            settings,
+            plan: built.summary,
+            state: JobState::Queued,
+            progress: None,
+            speed: None,
+            eta_s: None,
+            stage_line: "Waiting".into(),
+            created_at: chrono_rfc3339_now(),
+            finished_at: None,
+            report: None,
+            error: None,
+        };
+
+        {
+            let mut guard = self.jobs.write().await;
+            guard.insert(job.id.clone(), job.clone());
+        }
+
+        (self.emit)(&job);
+        let _ = self.tx.send(job.id.clone()).await;
+
+        Ok(job)
+    }
+
+    pub async fn cancel_job(&self, id: &str) -> Result<(), AppError> {
+        let cancel_token = {
+            let mut cancels_guard = self.cancels.lock().await;
+            cancels_guard.remove(id)
+        };
+
+        if let Some(token) = cancel_token {
+            token.cancel();
+            return Ok(());
+        }
+
+        // If it was still Queued, transition directly
+        let mut guard = self.jobs.write().await;
+        if let Some(job) = guard.get_mut(id) {
+            if job.state == JobState::Queued {
+                transition(job, JobState::Cancelled)?;
+                job.stage_line = "Cancelled".into();
+                job.finished_at = Some(chrono_rfc3339_now());
+                (self.emit)(job);
+            }
+        }
+
+        Ok(())
+    }
+
+    pub async fn remove_job(&self, id: &str) -> Result<(), AppError> {
+        let mut guard = self.jobs.write().await;
+        if let Some(job) = guard.get(id) {
+            if matches!(
+                job.state,
+                JobState::Queued
+                    | JobState::Done
+                    | JobState::DoneWithWarnings
+                    | JobState::Failed
+                    | JobState::Cancelled
+            ) {
+                guard.shift_remove(id);
+                return Ok(());
+            }
+        }
+        Err(AppError::new(
+            ErrorCode::Internal,
+            "Cannot remove a currently running export.",
+            Some(id.to_string()),
+        ))
+    }
+
+    pub async fn clear_finished(&self) -> Result<(), AppError> {
+        let mut guard = self.jobs.write().await;
+        guard.retain(|_, j| {
+            matches!(
+                j.state,
+                JobState::Queued | JobState::Preparing | JobState::Encoding | JobState::Validating
+            )
+        });
+        Ok(())
+    }
+
+    pub async fn list_jobs(&self) -> Vec<Job> {
+        let guard = self.jobs.read().await;
+        guard.values().cloned().collect()
+    }
+
+    async fn run_job(
+        job_id: String,
+        jobs: Arc<RwLock<IndexMap<String, Job>>>,
+        cancels: Arc<Mutex<HashMap<String, CancellationToken>>>,
+        ffmpeg: PathBuf,
+        ffprobe: PathBuf,
+        cache_dir: PathBuf,
+        emit: JobEmitter,
+    ) {
+        let cancel_token = CancellationToken::new();
+        {
+            let mut c_guard = cancels.lock().await;
+            c_guard.insert(job_id.clone(), cancel_token.clone());
+        }
+
+        // 1. Preparing
+        let job_copy = {
+            let mut guard = jobs.write().await;
+            let job = match guard.get_mut(&job_id) {
+                Some(j) => j,
+                None => return,
+            };
+
+            if job.state == JobState::Cancelled {
+                return;
+            }
+
+            if let Err(e) = transition(job, JobState::Preparing) {
+                tracing::error!("Job transition error: {e}");
+                return;
+            }
+            job.stage_line = "Preparing".into();
+            emit(job);
+
+            job.clone()
+        };
+
+        let temp_job_dir = cache_dir.join(&job_id);
+        let _ = std::fs::create_dir_all(&temp_job_dir);
+
+        let final_output = PathBuf::from(&job_copy.plan.output_path);
+        let part_output = final_output.with_extension("mp4.ffpart");
+
+        let tools = crate::types::ToolsStatus {
+            ffmpeg: Some(crate::types::ToolInfo {
+                path: ffmpeg.to_string_lossy().to_string(),
+                version: "7.0".into(),
+                is_master_build: false,
+                configuration: String::new(),
+            }),
+            ffprobe: Some(crate::types::ToolInfo {
+                path: ffprobe.to_string_lossy().to_string(),
+                version: "7.0".into(),
+                is_master_build: false,
+                configuration: String::new(),
+            }),
+            encoders: Vec::new(),
+            filters: Vec::new(),
+            ok: true,
+            problem: None,
+        };
+
+        // Inspect source media for validation
+        let source_media =
+            match crate::inspect::probe(&tools, Path::new(&job_copy.source_path)).await {
+                Ok(m) => m,
+                Err(e) => {
+                    Self::fail_job(&job_id, &jobs, e, &emit).await;
+                    return;
+                }
+            };
+
+        // Prepare passes & expected from build_plan
+        let reg = ProfileRegistry::new();
+        let profile = match reg.get_profile(&job_copy.profile_id) {
+            Some(p) => p,
+            None => {
+                Self::fail_job(
+                    &job_id,
+                    &jobs,
+                    AppError::new(ErrorCode::ProfileInvalid, "Profile not found", None),
+                    &emit,
+                )
+                .await;
+                return;
+            }
+        };
+
+        let reserved = HashSet::new();
+        let plan_ctx = PlanCtx {
+            reserved_paths: &reserved,
+            preview_hash: None,
+            temp_jobs_dir: Some(&temp_job_dir),
+        };
+        let dummy_file = FileEntry {
+            id: job_copy.file_id.clone(),
+            path: job_copy.source_path.clone(),
+            name: job_copy.source_stem.clone(),
+            stem: job_copy.source_stem.clone(),
+            size_bytes: source_media.size_bytes,
+            state: crate::types::FileState::Ready,
+            media: Some(source_media.clone()),
+            quality: None,
+            thumb_path: job_copy.thumb_path.clone(),
+            poster_path: None,
+            error: None,
+        };
+
+        let built = match build_plan(&dummy_file, profile, &job_copy.settings, &tools, &plan_ctx) {
+            Ok(b) => b,
+            Err(e) => {
+                Self::fail_job(&job_id, &jobs, e, &emit).await;
+                return;
+            }
+        };
+
+        // 2. Encoding state
+        {
+            let mut guard = jobs.write().await;
+            if let Some(j) = guard.get_mut(&job_id) {
+                if let Err(e) = transition(j, JobState::Encoding) {
+                    tracing::error!("{e}");
+                }
+                let codec_label = match j.settings.video_codec {
+                    crate::types::VideoCodecChoice::H264 => "H.264",
+                    crate::types::VideoCodecChoice::Hevc => "HEVC",
+                    crate::types::VideoCodecChoice::Av1 => "AV1",
+                };
+                j.stage_line = format!("Encoding · {}", codec_label);
+                emit(j);
+            }
+        }
+
+        let start_time = Instant::now();
+        let duration = source_media.duration_s.unwrap_or(10.0);
+        let total_passes = built.passes.len();
+
+        let mut last_emit = Instant::now();
+        let mut ema_speed: Option<f32> = None;
+
+        for (pass_idx, pass_args) in built.passes.iter().enumerate() {
+            let pass_num = pass_idx + 1;
+            let jobs_tick = jobs.clone();
+            let job_id_tick = job_id.clone();
+            let emit_tick = emit.clone();
+
+            let res = run_streaming(
+                &ffmpeg,
+                pass_args,
+                cancel_token.clone(),
+                |tick: ProgressTick| {
+                    let now = Instant::now();
+                    if now.duration_since(last_emit).as_millis() < 250 && !tick.ended {
+                        return;
+                    }
+                    last_emit = now;
+
+                    let raw_p = if duration > 0.0 {
+                        (tick.out_time_s / duration).clamp(0.0, 0.999) as f32
+                    } else {
+                        0.5
+                    };
+
+                    let p = if total_passes > 1 {
+                        if pass_num == 1 {
+                            raw_p * 0.5
+                        } else {
+                            0.5 + raw_p * 0.5
+                        }
+                    } else {
+                        raw_p
+                    };
+
+                    if let Some(s) = tick.speed {
+                        ema_speed = Some(match ema_speed {
+                            Some(prev) => 0.3 * s + 0.7 * prev,
+                            None => s,
+                        });
+                    }
+
+                    let elapsed = start_time.elapsed().as_secs();
+                    let eta_s = if elapsed >= 3 && ema_speed.unwrap_or(0.0) > 0.05 {
+                        let remaining_s = (duration - tick.out_time_s).max(0.0);
+                        Some((remaining_s / ema_speed.unwrap() as f64).round() as u32)
+                    } else {
+                        None
+                    };
+
+                    let jobs_inner = jobs_tick.clone();
+                    let id_inner = job_id_tick.clone();
+                    let emit_inner = emit_tick.clone();
+
+                    // Update job asynchronously without blocking tick thread
+                    tokio::spawn(async move {
+                        let mut guard = jobs_inner.write().await;
+                        if let Some(j) = guard.get_mut(&id_inner) {
+                            j.progress = Some(p);
+                            j.speed = ema_speed;
+                            j.eta_s = eta_s;
+                            emit_inner(j);
+                        }
+                    });
+                },
+            )
+            .await;
+
+            match res {
+                Ok(()) => {}
+                Err(RunError::Cancelled) => {
+                    let _ = std::fs::remove_file(&part_output);
+                    let _ = std::fs::remove_dir_all(&temp_job_dir);
+                    let mut guard = jobs.write().await;
+                    if let Some(j) = guard.get_mut(&job_id) {
+                        let _ = transition(j, JobState::Cancelled);
+                        j.stage_line = "Cancelled".into();
+                        j.finished_at = Some(chrono_rfc3339_now());
+                        emit(j);
+                    }
+                    return;
+                }
+                Err(RunError::Failed { app_error, .. }) => {
+                    let _ = std::fs::remove_file(&part_output);
+                    let _ = std::fs::remove_dir_all(&temp_job_dir);
+                    Self::fail_job(&job_id, &jobs, app_error, &emit).await;
+                    return;
+                }
+            }
+        }
+
+        // 3. Validating
+        {
+            let mut guard = jobs.write().await;
+            if let Some(j) = guard.get_mut(&job_id) {
+                let _ = transition(j, JobState::Validating);
+                j.stage_line = "Checking output".into();
+                j.progress = Some(1.0);
+                emit(j);
+            }
+        }
+
+        let encoder_str = match &job_copy.settings.encoder {
+            EncoderChoice::Auto => "CPU (libx264)",
+            EncoderChoice::Cpu => "CPU",
+            EncoderChoice::Named { name } => name.as_str(),
+        };
+
+        let val_res = validate_output(
+            &tools,
+            &part_output,
+            &built.expected,
+            &source_media,
+            encoder_str,
+            false,
+            vec![],
+        )
+        .await;
+
+        match val_res {
+            Ok(report) => {
+                // Rename part file to final output path
+                if let Err(e) = std::fs::rename(&part_output, &final_output) {
+                    Self::fail_job(&job_id, &jobs, AppError::from(e), &emit).await;
+                    return;
+                }
+
+                let has_warnings = report
+                    .validation
+                    .iter()
+                    .any(|c| c.result == ValidationResult::Warn);
+                let target_state = if has_warnings {
+                    JobState::DoneWithWarnings
+                } else {
+                    JobState::Done
+                };
+
+                let _ = std::fs::remove_dir_all(&temp_job_dir);
+
+                let mut guard = jobs.write().await;
+                if let Some(j) = guard.get_mut(&job_id) {
+                    let _ = transition(j, target_state);
+                    j.finished_at = Some(chrono_rfc3339_now());
+                    j.stage_line = if target_state == JobState::Done {
+                        "Verified".into()
+                    } else {
+                        "Verified with notes".into()
+                    };
+                    j.report = Some(report);
+                    emit(j);
+                }
+            }
+            Err(e) => {
+                let _ = std::fs::remove_file(&part_output);
+                let _ = std::fs::remove_dir_all(&temp_job_dir);
+                Self::fail_job(&job_id, &jobs, e, &emit).await;
+            }
+        }
+    }
+
+    async fn fail_job(
+        job_id: &str,
+        jobs: &Arc<RwLock<IndexMap<String, Job>>>,
+        err: AppError,
+        emit: &JobEmitter,
+    ) {
+        let mut guard = jobs.write().await;
+        if let Some(j) = guard.get_mut(job_id) {
+            let _ = transition(j, JobState::Failed);
+            j.finished_at = Some(chrono_rfc3339_now());
+            j.stage_line = err.message.clone();
+            j.error = Some(err);
+            emit(j);
+        }
+    }
+}
+
+pub fn transition(job: &mut Job, to: JobState) -> Result<(), AppError> {
+    let from = job.state;
+    let legal = match (from, to) {
+        (JobState::Queued, JobState::Preparing) => true,
+        (JobState::Queued, JobState::Cancelled) => true,
+        (JobState::Preparing, JobState::Encoding) => true,
+        (JobState::Preparing, JobState::Failed) => true,
+        (JobState::Preparing, JobState::Cancelled) => true,
+        (JobState::Encoding, JobState::Validating) => true,
+        (JobState::Encoding, JobState::Preparing) => true, // HW fallback
+        (JobState::Encoding, JobState::Failed) => true,
+        (JobState::Encoding, JobState::Cancelled) => true,
+        (JobState::Validating, JobState::Done) => true,
+        (JobState::Validating, JobState::DoneWithWarnings) => true,
+        (JobState::Validating, JobState::Failed) => true,
+        _ => false,
+    };
+
+    if !legal {
+        return Err(AppError::new(
+            ErrorCode::Internal,
+            format!("Illegal job state transition from {from:?} to {to:?}"),
+            Some(job.id.clone()),
+        ));
+    }
+
+    job.state = to;
+    Ok(())
+}
+
+fn chrono_rfc3339_now() -> String {
+    // Formats current UTC timestamp in ISO 8601 / RFC 3339
+    let now = std::time::SystemTime::now();
+    let dt: chrono::DateTime<chrono::Utc> = now.into();
+    dt.to_rfc3339()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::{
+        Action, Canvas, EncoderChoice, ExportSettings, Fit, QualityMode, VideoCodecChoice,
+    };
+
+    fn make_dummy_job() -> Job {
+        let s = ExportSettings {
+            profile_id: "youtube".into(),
+            action: Action::Optimize,
+            canvas: Canvas::Keep,
+            fit: Fit::Fit,
+            enhance: None,
+            quality: QualityMode::Balanced,
+            video_codec: VideoCodecChoice::H264,
+            force_cfr: false,
+            deinterlace: None,
+            audio: crate::types::AudioChoice::Auto,
+            output_dir: String::new(),
+            encoder: EncoderChoice::Auto,
+        };
+        let p = crate::types::PlanSummary {
+            mode: crate::types::PlanMode::Remux,
+            bullets: vec![],
+            output_path: "out.mp4".into(),
+            output_name: "out.mp4".into(),
+            target_width: 1920,
+            target_height: 1080,
+            estimate: None,
+            needs_preview: false,
+            settings_hash: "hash".into(),
+            warnings: vec![],
+            nothing_to_change: false,
+        };
+        Job {
+            id: "j1".into(),
+            file_id: "f1".into(),
+            source_path: "src.mp4".into(),
+            source_stem: "src".into(),
+            thumb_path: None,
+            profile_id: "youtube".into(),
+            profile_name: "YouTube".into(),
+            settings: s,
+            plan: p,
+            state: JobState::Queued,
+            progress: None,
+            speed: None,
+            eta_s: None,
+            stage_line: "Waiting".into(),
+            created_at: "2026-11-23T00:00:00Z".into(),
+            finished_at: None,
+            report: None,
+            error: None,
+        }
+    }
+
+    #[test]
+    fn a16_transitions() {
+        let mut j = make_dummy_job();
+        assert!(transition(&mut j, JobState::Preparing).is_ok());
+        assert!(transition(&mut j, JobState::Encoding).is_ok());
+        assert!(transition(&mut j, JobState::Validating).is_ok());
+        assert!(transition(&mut j, JobState::Done).is_ok());
+
+        // Illegal: Done -> Encoding
+        assert!(transition(&mut j, JobState::Encoding).is_err());
+    }
+}

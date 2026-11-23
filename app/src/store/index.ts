@@ -4,10 +4,29 @@ import type { ToolsStatus } from '../types/ToolsStatus';
 import type { ProfileSummary } from '../types/ProfileSummary';
 import type { CompatSummary } from '../types/CompatSummary';
 import type { CompatReport } from '../types/CompatReport';
+import type { ExportSettings } from '../types/ExportSettings';
+import type { PlanSummary } from '../types/PlanSummary';
+import type { Job } from '../types/Job';
+import type { AppSettings } from '../types/AppSettings';
 
 export type Screen = 'check' | 'queue' | 'profiles' | 'settings' | 'about';
 export type CheckTab = 'summary' | 'specs';
 export type ZoomMode = 'fit' | '100';
+
+export const defaultExportSettings: ExportSettings = {
+  profile_id: '',
+  action: 'optimize',
+  canvas: { type: 'keep' },
+  fit: 'fit',
+  enhance: null,
+  quality: { mode: 'balanced' },
+  video_codec: 'h264',
+  force_cfr: false,
+  deinterlace: null,
+  audio: { mode: 'auto' },
+  output_dir: '',
+  encoder: { mode: 'auto' },
+};
 
 export interface StoreState {
   screen: Screen;
@@ -24,6 +43,19 @@ export interface StoreState {
   compatAll: Record<string, CompatSummary[]>; // file_id -> summaries
   compat: Record<string, CompatReport>; // `${file_id}:${profile_id}` -> report
 
+  // Export & Plan
+  exportSettings: ExportSettings;
+  planSummary: PlanSummary | null;
+  appSettings: AppSettings | null;
+
+  // Jobs / Queue
+  jobs: Record<string, Job>;
+  jobOrder: string[];
+  selectedJobId: string | null;
+
+  // Toast
+  toast: { text: string; action?: { label: string; onClick: () => void } } | null;
+
   setScreen: (screen: Screen) => void;
   setTools: (tools: ToolsStatus | null) => void;
   setFiles: (files: FileEntry[]) => void;
@@ -37,6 +69,19 @@ export interface StoreState {
   setSelectedProfileId: (id: string | null) => void;
   setCompatAll: (fileId: string, summaries: CompatSummary[]) => void;
   setCompatReport: (fileId: string, profileId: string, report: CompatReport) => void;
+
+  setExportSettings: (partial: Partial<ExportSettings>) => void;
+  setPlanSummary: (plan: PlanSummary | null) => void;
+  setAppSettings: (settings: AppSettings) => void;
+
+  setJobs: (jobs: Job[]) => void;
+  upsertJob: (job: Job) => void;
+  removeJobState: (id: string) => void;
+  clearFinishedJobs: () => void;
+  selectJob: (id: string | null) => void;
+
+  showToast: (text: string, action?: { label: string; onClick: () => void }) => void;
+  hideToast: () => void;
 }
 
 export const useStore = create<StoreState>((set) => ({
@@ -52,6 +97,16 @@ export const useStore = create<StoreState>((set) => ({
   selectedProfileId: null,
   compatAll: {},
   compat: {},
+
+  exportSettings: defaultExportSettings,
+  planSummary: null,
+  appSettings: null,
+
+  jobs: {},
+  jobOrder: [],
+  selectedJobId: null,
+
+  toast: null,
 
   setScreen: (screen) => set({ screen }),
   setTools: (tools) => set({ tools }),
@@ -108,10 +163,21 @@ export const useStore = create<StoreState>((set) => ({
       return {
         profiles,
         selectedProfileId: defaultId,
+        exportSettings: {
+          ...state.exportSettings,
+          profile_id: state.exportSettings.profile_id || (defaultId ?? ''),
+        },
       };
     }),
 
-  setSelectedProfileId: (selectedProfileId) => set({ selectedProfileId }),
+  setSelectedProfileId: (selectedProfileId) =>
+    set((state) => ({
+      selectedProfileId,
+      exportSettings: {
+        ...state.exportSettings,
+        profile_id: selectedProfileId ?? state.exportSettings.profile_id,
+      },
+    })),
 
   setCompatAll: (fileId, summaries) =>
     set((state) => ({
@@ -122,4 +188,87 @@ export const useStore = create<StoreState>((set) => ({
     set((state) => ({
       compat: { ...state.compat, [`${fileId}:${profileId}`]: report },
     })),
+
+  setExportSettings: (partial) =>
+    set((state) => ({
+      exportSettings: { ...state.exportSettings, ...partial },
+    })),
+
+  setPlanSummary: (planSummary) => set({ planSummary }),
+
+  setAppSettings: (appSettings) =>
+    set((state) => ({
+      appSettings,
+      exportSettings: {
+        ...state.exportSettings,
+        output_dir: state.exportSettings.output_dir || appSettings.output_dir,
+      },
+    })),
+
+  setJobs: (jobs) => {
+    const jobMap: Record<string, Job> = {};
+    const order: string[] = [];
+    for (const j of jobs) {
+      jobMap[j.id] = j;
+      order.push(j.id);
+    }
+    set((state) => {
+      const selected = state.selectedJobId && jobMap[state.selectedJobId] ? state.selectedJobId : order[0] ?? null;
+      return {
+        jobs: jobMap,
+        jobOrder: order,
+        selectedJobId: selected,
+      };
+    });
+  },
+
+  upsertJob: (job) =>
+    set((state) => {
+      const exists = !!state.jobs[job.id];
+      const newOrder = exists ? state.jobOrder : [job.id, ...state.jobOrder];
+      const newSelected = state.selectedJobId ?? job.id;
+      return {
+        jobs: { ...state.jobs, [job.id]: job },
+        jobOrder: newOrder,
+        selectedJobId: newSelected,
+      };
+    }),
+
+  removeJobState: (id) =>
+    set((state) => {
+      const { [id]: _, ...remaining } = state.jobs;
+      const newOrder = state.jobOrder.filter((jId) => jId !== id);
+      let newSelected = state.selectedJobId;
+      if (newSelected === id) {
+        newSelected = newOrder[0] ?? null;
+      }
+      return {
+        jobs: remaining,
+        jobOrder: newOrder,
+        selectedJobId: newSelected,
+      };
+    }),
+
+  clearFinishedJobs: () =>
+    set((state) => {
+      const remaining: Record<string, Job> = {};
+      const newOrder: string[] = [];
+      for (const id of state.jobOrder) {
+        const j = state.jobs[id];
+        if (j && j.state !== 'done' && j.state !== 'done_with_warnings' && j.state !== 'failed' && j.state !== 'cancelled') {
+          remaining[id] = j;
+          newOrder.push(id);
+        }
+      }
+      return {
+        jobs: remaining,
+        jobOrder: newOrder,
+        selectedJobId: state.selectedJobId && remaining[state.selectedJobId] ? state.selectedJobId : newOrder[0] ?? null,
+      };
+    }),
+
+  selectJob: (selectedJobId) => set({ selectedJobId }),
+
+  showToast: (text, action) => set({ toast: { text, action } }),
+  hideToast: () => set({ toast: null }),
 }));

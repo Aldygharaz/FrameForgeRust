@@ -30,7 +30,7 @@ pub enum FileState {
     Error,
 }
 
-#[derive(Serialize, Deserialize, TS, Debug, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, TS, Debug, Clone, PartialEq, Default)]
 #[ts(export)]
 pub struct MediaInfo {
     pub container: Option<String>,

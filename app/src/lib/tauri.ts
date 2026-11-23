@@ -5,6 +5,11 @@ import type { ProfileSummary } from '../types/ProfileSummary';
 import type { CompatSummary } from '../types/CompatSummary';
 import type { CompatReport } from '../types/CompatReport';
 import type { ProfileDetail } from '../types/ProfileDetail';
+import type { ExportSettings } from '../types/ExportSettings';
+import type { PlanSummary } from '../types/PlanSummary';
+import type { Job } from '../types/Job';
+import type { AppSettings } from '../types/AppSettings';
+import type { EncoderInfo } from '../types/EncoderInfo';
 
 export const isFixturesMode =
   import.meta.env.DEV && import.meta.env.VITE_FIXTURES === '1';
@@ -16,6 +21,10 @@ export function resolveMediaSrc(filePath: string | null | undefined): string | u
   }
   return tauriConvertFileSrc(filePath);
 }
+
+export type ReportTarget =
+  | { type: 'file'; file_id: string; profile_id: string }
+  | { type: 'job'; job_id: string };
 
 export const api = {
   getToolsStatus: (refresh = false) => invoke<ToolsStatus>('get_tools_status', { refresh }),
@@ -38,4 +47,21 @@ export const api = {
   setProfileFlags: (profileId: string, enabled: boolean, pinned: boolean) =>
     invoke<ProfileSummary>('set_profile_flags', { profileId, enabled, pinned }),
   resetProfiles: () => invoke<ProfileSummary[]>('reset_profiles'),
+
+  buildPlan: (fileId: string, settings: ExportSettings) =>
+    invoke<PlanSummary>('build_plan', { fileId, settings }),
+  enqueueExport: (fileId: string, settings: ExportSettings) =>
+    invoke<Job>('enqueue_export', { fileId, settings }),
+  listJobs: () => invoke<Job[]>('list_jobs'),
+  cancelJob: (jobId: string) => invoke<void>('cancel_job', { jobId }),
+  retryJob: (jobId: string) => invoke<Job>('retry_job', { jobId }),
+  removeJob: (jobId: string) => invoke<void>('remove_job', { jobId }),
+  clearFinished: () => invoke<void>('clear_finished'),
+  saveReport: (target: ReportTarget, path: string) =>
+    invoke<void>('save_report', { target, path }),
+  revealInFolder: (path: string) => invoke<void>('reveal_in_folder', { path }),
+  retestEncoders: () => invoke<EncoderInfo[]>('retest_encoders'),
+  getSettings: () => invoke<AppSettings>('get_settings'),
+  saveSettings: (settings: AppSettings) =>
+    invoke<AppSettings>('save_settings', { settings }),
 };

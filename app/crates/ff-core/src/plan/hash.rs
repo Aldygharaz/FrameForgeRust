@@ -1,0 +1,75 @@
+use crate::types::ExportSettings;
+use sha2::{Digest, Sha256};
+
+#[derive(serde::Serialize)]
+struct CanonicalSettings<'a> {
+    canvas: &'a crate::types::Canvas,
+    deinterlace: Option<bool>,
+    enhance: Option<&'a crate::types::EnhanceSettings>,
+    fit: crate::types::Fit,
+    force_cfr: bool,
+    mtime: u64,
+    profile_id: &'a str,
+    quality: &'a crate::types::QualityMode,
+    size_bytes: u64,
+    video_codec: crate::types::VideoCodecChoice,
+}
+
+pub fn compute_settings_hash(settings: &ExportSettings, size_bytes: u64, mtime: u64) -> String {
+    let canonical = CanonicalSettings {
+        canvas: &settings.canvas,
+        deinterlace: settings.deinterlace,
+        enhance: settings.enhance.as_ref(),
+        fit: settings.fit,
+        force_cfr: settings.force_cfr,
+        mtime,
+        profile_id: &settings.profile_id,
+        quality: &settings.quality,
+        size_bytes,
+        video_codec: settings.video_codec,
+    };
+
+    let json = serde_json::to_string(&canonical).unwrap_or_default();
+    let mut hasher = Sha256::new();
+    hasher.update(json.as_bytes());
+    format!("{:x}", hasher.finalize())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::{
+        Action, AudioChoice, Canvas, EncoderChoice, Fit, QualityMode, VideoCodecChoice,
+    };
+
+    #[test]
+    fn a10_settings_hash_stable() {
+        let mut s1 = ExportSettings {
+            profile_id: "youtube-standard".into(),
+            action: Action::Optimize,
+            canvas: Canvas::Keep,
+            fit: Fit::Fit,
+            enhance: None,
+            quality: QualityMode::Balanced,
+            video_codec: VideoCodecChoice::H264,
+            force_cfr: false,
+            deinterlace: None,
+            audio: AudioChoice::Auto,
+            output_dir: "C:\\FolderA".into(),
+            encoder: EncoderChoice::Auto,
+        };
+
+        let mut s2 = s1.clone();
+        s2.output_dir = "D:\\FolderB".into(); // changing output_dir should NOT change hash
+        s2.encoder = EncoderChoice::Cpu; // changing encoder should NOT change hash
+
+        let h1 = compute_settings_hash(&s1, 12345, 1000);
+        let h2 = compute_settings_hash(&s2, 12345, 1000);
+        assert_eq!(h1, h2);
+
+        // changing video codec MUST change hash
+        s1.video_codec = VideoCodecChoice::Hevc;
+        let h3 = compute_settings_hash(&s1, 12345, 1000);
+        assert_ne!(h1, h3);
+    }
+}

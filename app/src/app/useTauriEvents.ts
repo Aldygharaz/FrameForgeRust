@@ -5,6 +5,7 @@ import { api, isFixturesMode } from '../lib/tauri';
 import type { FileEntry } from '../types/FileEntry';
 import type { ToolsStatus } from '../types/ToolsStatus';
 import type { CompatSummary } from '../types/CompatSummary';
+import type { Job } from '../types/Job';
 
 export function useTauriEvents() {
   const {
@@ -14,6 +15,9 @@ export function useTauriEvents() {
     removeFile,
     setProfiles,
     setCompatAll,
+    setAppSettings,
+    setJobs,
+    upsertJob,
     selectedFileId,
     selectedProfileId,
     compat,
@@ -26,6 +30,7 @@ export function useTauriEvents() {
     let unlistenFilesState: (() => void) | undefined;
     let unlistenFilesRemoved: (() => void) | undefined;
     let unlistenCompatAll: (() => void) | undefined;
+    let unlistenJobUpdated: (() => void) | undefined;
 
     const setup = async () => {
       if (isFixturesMode) {
@@ -57,6 +62,25 @@ export function useTauriEvents() {
           setProfiles(initialProfiles);
         }
 
+        // Load initial settings and jobs
+        try {
+          const initialSettings = await api.getSettings();
+          if (initialSettings) {
+            setAppSettings(initialSettings);
+          }
+        } catch (err) {
+          console.warn('Failed to fetch initial settings:', err);
+        }
+
+        try {
+          const initialJobs = await api.listJobs();
+          if (initialJobs && initialJobs.length > 0) {
+            setJobs(initialJobs);
+          }
+        } catch (err) {
+          console.warn('Failed to fetch initial jobs:', err);
+        }
+
         unlistenTools = await listen<ToolsStatus>('tools://changed', (event) => {
           setTools(event.payload);
         });
@@ -81,6 +105,10 @@ export function useTauriEvents() {
             setCompatAll(event.payload.file_id, event.payload.summaries);
           }
         );
+
+        unlistenJobUpdated = await listen<Job>('job://updated', (event) => {
+          upsertJob(event.payload);
+        });
       } catch (err) {
         console.error('Failed to register tauri event listeners:', err);
       }
@@ -94,8 +122,9 @@ export function useTauriEvents() {
       unlistenFilesState?.();
       unlistenFilesRemoved?.();
       unlistenCompatAll?.();
+      unlistenJobUpdated?.();
     };
-  }, [setTools, setFiles, upsertFile, removeFile, setProfiles, setCompatAll]);
+  }, [setTools, setFiles, upsertFile, removeFile, setProfiles, setCompatAll, setAppSettings, setJobs, upsertJob]);
 
   // Sync compat report for currently selected file and profile
   useEffect(() => {
