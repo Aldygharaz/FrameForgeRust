@@ -97,11 +97,17 @@ export const AboutScreen: FC = () => {
   const { tools } = useStore();
   const [appVersion, setAppVersion] = useState('0.1.0');
   const [showLicenses, setShowLicenses] = useState(false);
+  const [licensesText, setLicensesText] = useState<string>('');
 
   useEffect(() => {
     getVersion()
       .then((ver) => setAppVersion(ver))
       .catch(() => setAppVersion('0.1.0'));
+
+    fetch('/THIRD_PARTY_LICENSES.md')
+      .then((res) => (res.ok ? res.text() : ''))
+      .then((text) => setLicensesText(text))
+      .catch(() => setLicensesText(''));
   }, []);
 
   const ffmpegVersion = tools?.ffmpeg?.version ?? '7.1';
@@ -188,18 +194,24 @@ export const AboutScreen: FC = () => {
         {showLicenses && (
           <div className="p-4 rounded-card bg-raised border border-line flex flex-col gap-4 max-h-[380px] overflow-y-auto">
             <LabelCaps>Third-Party Licenses & Notices</LabelCaps>
-            {LICENSES.map((lic) => (
-              <div key={lic.name} className="flex flex-col gap-1 border-b border-line/50 pb-3 last:border-b-0">
-                <div className="flex items-center justify-between">
-                  <span className="text-[13px] font-medium text-text">{lic.name}</span>
-                  <span className="font-mono text-[11px] text-text-faint">{lic.license}</span>
+            {licensesText ? (
+              <pre className="font-mono text-[11px] text-text-faint bg-canvas p-3 rounded-[6px] border border-line overflow-x-auto whitespace-pre-wrap leading-relaxed">
+                {licensesText}
+              </pre>
+            ) : (
+              LICENSES.map((lic) => (
+                <div key={lic.name} className="flex flex-col gap-1 border-b border-line/50 pb-3 last:border-b-0">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[13px] font-medium text-text">{lic.name}</span>
+                    <span className="font-mono text-[11px] text-text-faint">{lic.license}</span>
+                  </div>
+                  <span className="text-[11px] text-text-muted">{lic.role}</span>
+                  <pre className="font-mono text-[11px] text-text-faint bg-canvas p-2.5 rounded-[6px] border border-line overflow-x-auto whitespace-pre-wrap leading-relaxed mt-1">
+                    {lic.text}
+                  </pre>
                 </div>
-                <span className="text-[11px] text-text-muted">{lic.role}</span>
-                <pre className="font-mono text-[11px] text-text-faint bg-canvas p-2.5 rounded-[6px] border border-line overflow-x-auto whitespace-pre-wrap leading-relaxed mt-1">
-                  {lic.text}
-                </pre>
-              </div>
-            ))}
+              ))
+            )}
           </div>
         )}
       </div>

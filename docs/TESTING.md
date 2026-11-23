@@ -90,3 +90,26 @@ Test execution command: `cargo test --manifest-path app/Cargo.toml -p ff-core qu
   - Result: `77.2 ms` per file on 1080p reference media.
   - Status: **PASS**.
 
+---
+
+## 4. Phase 7 Clean-PC Smoke Test Guide (Windows Sandbox / Fresh PC)
+
+This checklist verifies that the packaged installer runs autonomously on a fresh Windows system without pre-installed development dependencies (Node.js, Rust, or system FFmpeg).
+
+### Test Environment Setup
+- Recommended environment: **Windows Sandbox** (Windows 10/11 Pro/Enterprise) or a secondary non-dev Windows machine.
+- Copy `FrameForge_0.1.0_x64-setup.exe` into the test environment.
+
+### Verification Steps & Acceptance Criteria
+
+| Step | Action | Expected Behavior | Result |
+|---|---|---|---|
+| **1. Installer Run** | Execute `FrameForge_0.1.0_x64-setup.exe` | Runs silently without administrator UAC elevation prompt; creates desktop and Start Menu shortcuts in per-user directory (`AppData\Local\Programs\FrameForge`). | Pending Bos Run |
+| **2. Clean Launch** | Launch **FrameForge** from Start Menu | Application opens dark desktop window (1360x860, centered); Left Rail status shows `FFmpeg 7.1 ready` with green indicator dot; empty drop zone rendered. | Pending Bos Run |
+| **3. Media Ingestion** | Drag and drop a sample phone video (`.mp4` or `.mov`) | Left column adds file thumbnail and name; Specs table populates full resolution, codec, duration, color space, and audio channels within <100ms. | Pending Bos Run |
+| **4. Destination Verdict** | Select **YouTube (Standard)** and **TikTok (Vertical)** | YouTube checks pass or display warnings; TikTok detects aspect mismatch and flags `Letterbox / Pad needed` with action button. | Pending Bos Run |
+| **5. Optimize Export** | Click **Export to Queue** | Queue drawer slides out; progress bar tracks real-time percentage, current speed, and ETA; exports cleanly to `Videos\FrameForge\`. Status transitions to `Verified`. | Pending Bos Run |
+| **6. Enhancement Flow** | Select a video, open **Enhance** drawer, click **Clean Up (Low)** | Previews 4 split-screen picks comparing original vs enhanced frames; generates comparison clip; clicking **Export to Queue** encodes and marks `Verified`. | Pending Bos Run |
+| **7. Uninstallation** | Run uninstaller from Windows Settings -> Installed Apps | Removes application folder cleanly without leaving stray runtime files. Preserves user outputs in `Videos\FrameForge\`. | Pending Bos Run |
+
+

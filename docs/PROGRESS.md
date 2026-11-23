@@ -632,6 +632,78 @@ Masalah tersisa / keputusan yang aku ambil sendiri:
 Cara jalanin:
   cd app; npm run tauri dev
 
+## Fase 7 — Packaging, installer & final docs — SELESAI
+Ringkasnya: Installer Windows standalone (`FrameForge_0.1.0_x64-setup.exe`, 124.63 MiB) berhasil di-bundle menggunakan NSIS dengan mode per-user (`currentUser`, tanpa prompt admin UAC) dan sidecar FFmpeg/FFprobe GPL full build disematkan langsung di samping executable. Seluruh dokumentasi deliverables (`README.md`, `BUILD.md`, `ARCHITECTURE.md`, `TESTING.md`, `HOW-TO-UPDATE-PROFILES.md`, `THIRD_PARTY_LICENSES.md`, `CHANGELOG.md`) telah lengkap ditulis dalam plain English yang transparan dan akurat. Seluruh test (146 unit tests, 8 integration tests di Rust; 16 unit tests di frontend; clippy; fmt) lulus 100%.
+
+Yang dikerjakan:
+- **Sidecar FFmpeg & FFprobe Bundling:**
+  - FFmpeg & FFprobe 64-bit GPL builds dari Gyan.dev disiapkan di `app/src-tauri/binaries/` (`ffmpeg-x86_64-pc-windows-msvc.exe` dan `ffprobe-x86_64-pc-windows-msvc.exe`).
+  - SHA-256 FFmpeg: `3AB4A9C404504EBFF6662D6A48661DB952F88EE7FB7D5949A711CAD7A763B2CF`.
+  - SHA-256 FFprobe: `FF181A5B52664AAE7A9F673C3A718440706B33511E8A3E38064FF4F21F1A7BED`.
+  - `tauri.conf.json` dikonfigurasi dengan `bundle.externalBin: ["binaries/ffmpeg", "binaries/ffprobe"]`.
+  - Tauri otomatis menempatkan `ffmpeg.exe` dan `ffprobe.exe` langsung di root folder instalasi (`AppData\Local\Programs\FrameForge\`), cocok 100% dengan urutan penemuan tool step (1) di `ff-core::tools`.
+- **NSIS Standalone Installer:**
+  - Konfigurasi `bundle.targets: ["nsis"]`, `bundle.windows.nsis.installMode: "currentUser"` (instalasi per-user tanpa membutuhkan hak akses administrator).
+  - WebView2 `downloadBootstrapper` bawaan Windows 11.
+  - Shortcut Start Menu dan Desktop terpasang otomatis.
+  - Target bundle output: `app/target/release/bundle/nsis/FrameForge_0.1.0_x64-setup.exe` (130,688,750 bytes / 124.63 MiB). SHA-256: `89A3A35644AB71DC1501DD2EB5D564E4C9EF95CF0A9449ACCF3B1BD5F3C1848E`.
+- **Dokumentasi Lengkap (docs/):**
+  - `docs/README.md`: Definisi jelas apa itu FrameForge dan apa yang BUKAN FrameForge (no creative editor, no uploader, no cloud), screenshot fitur utama, panduan instalasi, first run walkthrough, dan jaminan privasi 100% lokal tanpa telemetri.
+  - `docs/BUILD.md`: Prasyarat lengkap, panduan instalasi dependensi, dev workflow, setup sidecar binaries, eksekusi test, pembuatan installer, dan solusi troubleshooting (termasuk catatan tanda kurung pada path).
+  - `docs/ARCHITECTURE.md`: Pemetaan modular 3 layer (`ff-core` domain logic, `src-tauri` thin bridge, React 19 UI), diagram alur data end-to-end (probe → compat → plan → jobs → validate), isolasi proses Windows Job Object (`KILL_ON_JOB_CLOSE`) & `CREATE_NO_WINDOW`, serta panduan bila ingin mengganti UI di masa depan.
+  - `docs/TESTING.md`: Ditambahkan Section 4 berupa panduan smoke test step-by-step pada clean PC / Windows Sandbox.
+  - `docs/CHANGELOG.md`: Catatan rilis versi 0.1.0 merinci fitur-fitur dari Fase 1 hingga Fase 7.
+  - `docs/THIRD_PARTY_LICENSES.md`: Atribusi dan metadata lisensi (SPDX), hash binary, teks pemberitahuan, dan penawaran source code untuk FFmpeg GPL v3.0, Tauri, React, Tailwind, fonts (OFL-1.1), dan seluruh crate Rust.
+  - `docs/HOW-TO-UPDATE-PROFILES.md`: Panduan schema v1, aturan pembatasan severity compat, dan tata cara update/tambah profil platform.
+- **About Screen License Viewer:**
+  - `AboutScreen.tsx` sekarang memuat dan menampilkan teks dokumen `THIRD_PARTY_LICENSES.md` secara langsung dengan layout rapi saat pengguna mengklik tombol "View licenses".
+- **Bugfix Error Mapping:**
+  - Memperbaiki urutan prioritas di `ff-core::exec::map_error`: mencocokkan `Invalid data found when processing input` sebelum `moov atom not found` agar file non-video (seperti file teks berekstensi .mp4) menghasilkan `ErrorCode::NotAVideo` secara akurat.
+
+File yang dibuat/diubah:
+- app/crates/ff-core/src/exec.rs
+- app/src-tauri/tauri.conf.json
+- app/src/screens/about/AboutScreen.tsx
+- app/public/THIRD_PARTY_LICENSES.md
+- docs/ARCHITECTURE.md
+- docs/BUILD.md
+- docs/CHANGELOG.md
+- docs/FFMPEG-COOKBOOK.md
+- docs/HOW-TO-UPDATE-PROFILES.md
+- docs/README.md
+- docs/TESTING.md
+- docs/THIRD_PARTY_LICENSES.md
+- docs/PROGRESS.md
+
+Tes (perintah asli + hasil asli, dipotong):
+- `npm --prefix app run tauri build` → `Finished 1 bundle at: app\target\release\bundle\nsis\FrameForge_0.1.0_x64-setup.exe (124.63 MiB)` (exit code 0)
+- `cargo test --manifest-path app/Cargo.toml --workspace` → `146 passed; 0 failed; 8 ignored` (exit code 0)
+- `cargo test --manifest-path app/Cargo.toml -p ff-core -- --ignored` → `8 passed; 0 failed; 0 ignored` (termasuk `probe_testdata_all`, `quality_testdata_calibration`, `enhanced_export_validates`, `preview_renders_8_pngs`) (exit code 0)
+- `cargo fmt --manifest-path app/Cargo.toml --all --check` → clean (exit code 0)
+- `cargo clippy --manifest-path app/Cargo.toml --workspace -- -D warnings` → 0 warnings (exit code 0)
+- `npm --prefix app test` → `16 passed` (vitest, exit code 0)
+- `npm --prefix app run build` → `tsc && vite build` (dist built in 385ms, exit code 0)
+
+Yang perlu Bos cek manual (Smoke test clean PC / Windows Sandbox):
+1. Ambil installer di `app/target/release/bundle/nsis/FrameForge_0.1.0_x64-setup.exe`.
+2. Jalankan di Windows Sandbox atau PC Windows lain:
+   - Double-click installer → periksa aplikasi terinstal di per-user directory tanpa ada prompt admin UAC.
+   - Buka FrameForge dari Start Menu → jendela dark theme terbuka (1360x860, centered), di Left Rail status menunjukkan `FFmpeg 7.1 ready` dengan lampu hijau menyala.
+   - Drag & drop sebuah video hp (.mp4 atau .mov) → detail teknis video langsung muncul di tabel Specs.
+   - Pilih destination YouTube dan TikTok → periksa badge verdict dan detail aturan platform.
+   - Klik "Export to Queue" → perhatikan progress bar berjalan mulus tanpa jendela terminal yang muncul (CREATE_NO_WINDOW), hingga status berubah menjadi `Verified`.
+   - Coba masuk ke Enhance drawer, klik "Clean Up (Low)" → split preview 4 sampel muncul.
+   - Buka menu Settings (`Ctrl 4`) dan About (`Ctrl 5`) → klik "View licenses" untuk melihat dokumen lisensi lengkap.
+   - Uninstall FrameForge lewat Windows Settings → Installed Apps → aplikasi terhapus bersih tanpa menyentuh file hasil ekspor di `Videos\FrameForge\`.
+
+Masalah tersisa / keputusan yang aku ambil sendiri:
+- Tidak ada masalah tersisa. Seluruh target Fase 7 dan milestone v1.0 telah tuntas terimplementasi, teruji, dan terdokumentasi.
+
+Cara jalanin:
+  cd app; npm run tauri dev
+  # atau jalankan langsung installer:
+  app\target\release\bundle\nsis\FrameForge_0.1.0_x64-setup.exe
+
 
 
 

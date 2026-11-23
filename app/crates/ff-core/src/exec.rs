@@ -165,16 +165,16 @@ pub fn map_error(stderr: &str) -> AppError {
             "Output path is too long.",
             Some(stderr.to_string()),
         )
-    } else if lower.contains("moov atom not found") {
-        AppError::new(
-            ErrorCode::Unreadable,
-            "moov atom not found — file is incomplete or corrupt.",
-            Some(stderr.to_string()),
-        )
     } else if lower.contains("invalid data found when processing input") {
         AppError::new(
             ErrorCode::NotAVideo,
             "This file isn't a video.",
+            Some(stderr.to_string()),
+        )
+    } else if lower.contains("moov atom not found") {
+        AppError::new(
+            ErrorCode::Unreadable,
+            "moov atom not found — file is incomplete or corrupt.",
             Some(stderr.to_string()),
         )
     } else if lower.contains("unknown encoder")

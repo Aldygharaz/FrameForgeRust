@@ -10,7 +10,9 @@ Every child process: `CREATE_NO_WINDOW`, assigned to the app's Job Object, stdin
 
 ## 1. Tool discovery
 
-Order: sidecar next to the exe (`ffmpeg-x86_64-pc-windows-msvc.exe` in dev, `ffmpeg.exe` resolved by Tauri in release) → Settings override folder → `PATH`.
+Order: sidecar next to the exe (`ffmpeg-x86_64-pc-windows-msvc.exe` in dev, `ffmpeg.exe` placed directly next to `FrameForge.exe` by Tauri in NSIS bundle release) → Settings override folder → `PATH`.
+
+In the installed NSIS build (`AppData\Local\Programs\FrameForge\`), Tauri strips the target-triple suffix and packages `ffmpeg.exe` and `ffprobe.exe` directly adjacent to `FrameForge.exe`. Discovery step (1) resolves both binaries instantly with zero external dependencies.
 
 ```
 {FFMPEG} -hide_banner -version
