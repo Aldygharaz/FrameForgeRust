@@ -158,6 +158,17 @@ impl JobManager {
         profile_registry: &ProfileRegistry,
         settings: ExportSettings,
     ) -> Result<Job, AppError> {
+        self.enqueue_with_preview(file, profile_registry, settings, None)
+            .await
+    }
+
+    pub async fn enqueue_with_preview(
+        &self,
+        file: &FileEntry,
+        profile_registry: &ProfileRegistry,
+        settings: ExportSettings,
+        preview_hash: Option<&str>,
+    ) -> Result<Job, AppError> {
         self.ensure_worker_started();
         let profile = profile_registry
             .get_profile(&settings.profile_id)
@@ -192,7 +203,7 @@ impl JobManager {
 
         let plan_ctx = PlanCtx {
             reserved_paths: &reserved_paths,
-            preview_hash: None,
+            preview_hash,
             temp_jobs_dir: Some(&job_tmp_dir),
         };
 

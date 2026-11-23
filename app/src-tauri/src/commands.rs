@@ -307,10 +307,11 @@ pub async fn build_plan(
         )
     })?;
 
+    let prev_hash = state.preview_hashes.read().await.get(&file_id).cloned();
     let reserved = std::collections::HashSet::new();
     let plan_ctx = ff_core::plan::PlanCtx {
         reserved_paths: &reserved,
-        preview_hash: None,
+        preview_hash: prev_hash.as_deref(),
         temp_jobs_dir: None,
     };
 
@@ -344,8 +345,12 @@ pub async fn enqueue_export(
         )
     })?;
 
+    let prev_hash = state.preview_hashes.read().await.get(&file_id).cloned();
     let reg = state.profiles.read().await;
-    state.jobs.enqueue(&file, &reg, settings).await
+    state
+        .jobs
+        .enqueue_with_preview(&file, &reg, settings, prev_hash.as_deref())
+        .await
 }
 
 #[tauri::command]
@@ -669,4 +674,398 @@ async fn probe_task(app: tauri::AppHandle, state: AppState, file_id: String, fil
 
     state.files.update_file(entry.clone()).await;
     let _ = app.emit("files://state_changed", &entry);
+    let _ = app.emit("file://updated", &entry);
+
+    // Auto-start quality scan if probing succeeded
+    if entry.error.is_none() && entry.media.is_some() {
+        let app_scan = app.clone();
+        let state_scan = state.clone();
+        let fid_scan = file_id.clone();
+        tauri::async_runtime::spawn(async move {
+            scan_task(app_scan, state_scan, fid_scan).await;
+        });
+    }
+}
+
+pub async fn scan_task(app: tauri::AppHandle, state: AppState, file_id: String) {
+    let permit = match state.scan_semaphore.acquire().await {
+        Ok(p) => p,
+        Err(_) => return,
+    };
+
+    // Pause if an export is currently encoding (PRD §19)
+    while state
+        .jobs
+        .list_jobs()
+        .await
+        .iter()
+        .any(|j| j.state == ff_core::types::JobState::Encoding)
+    {
+        tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
+    }
+
+    let file = match state.files.get_file(&file_id).await {
+        Some(f) => f,
+        None => return,
+    };
+
+    let media = match file.media.as_ref() {
+        Some(m) => m.clone(),
+        None => return,
+    };
+
+    let tools_status = {
+        let lock = state.tools.read().await;
+        match lock.clone() {
+            Some(t) => t,
+            None => return,
+        }
+    };
+
+    let tool_paths = match (tools_status.ffmpeg_path(), tools_status.ffprobe_path()) {
+        (Some(ffmpeg), Some(ffprobe)) => ff_core::types::ToolPaths {
+            ffmpeg,
+            ffprobe,
+            filters: tools_status.filters.clone(),
+        },
+        _ => return,
+    };
+
+    let source_path = PathBuf::from(&file.path);
+    let cache_dir = state.paths.cache_dir.clone();
+    let source_hash = file.stem.clone();
+
+    // 1. Calculate sample points & extract sample frames
+    let (timestamps, _, _) = ff_core::compute_sample_timestamps(media.duration_s);
+    let samples = match ff_core::extract_sample_frames(
+        &tool_paths,
+        &source_path,
+        &cache_dir,
+        &source_hash,
+        &timestamps,
+    ) {
+        Ok(s) => s,
+        Err(e) => {
+            tracing::warn!("Failed to extract sample frames: {e}");
+            return;
+        }
+    };
+
+    // Emit scanning state
+    let total_steps = (timestamps.len() + 1) as u32;
+    let mut updated_file = file.clone();
+    updated_file.state = FileState::Scanning {
+        done: 0,
+        total: total_steps,
+    };
+    state.files.update_file(updated_file.clone()).await;
+    let _ = app.emit("files://state_changed", &updated_file);
+    let _ = app.emit("file://updated", &updated_file);
+
+    let app_for_prog = app.clone();
+    let file_id_for_prog = file_id.clone();
+    let state_files = state.files.clone();
+
+    let scan_res = tokio::task::spawn_blocking(move || {
+        ff_core::run_quality_scan(
+            &tool_paths,
+            &source_path,
+            &media,
+            &samples,
+            None,
+            move |done, total| {
+                let app_p = app_for_prog.clone();
+                let f_id_p = file_id_for_prog.clone();
+                let sf = state_files.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Some(mut f) = sf.get_file(&f_id_p).await {
+                        f.state = FileState::Scanning { done, total };
+                        sf.update_file(f.clone()).await;
+                        let _ = app_p.emit("files://state_changed", &f);
+                        let _ = app_p.emit("file://updated", &f);
+                    }
+                });
+            },
+        )
+    })
+    .await;
+
+    drop(permit);
+
+    if let Ok(Ok(report)) = scan_res {
+        let mut final_file = match state.files.get_file(&file_id).await {
+            Some(f) => f,
+            None => return,
+        };
+
+        // If interlaced detected, upgrade VideoInfo.scan (A8) and re-run compat
+        let has_interlaced = report.findings.iter().any(|f| f.id == "interlacing");
+        if has_interlaced {
+            if let Some(ref mut video) = final_file.media.as_mut().and_then(|m| m.video.as_mut()) {
+                if video.scan == ff_core::types::Scan::Progressive
+                    || video.scan == ff_core::types::Scan::Unknown
+                {
+                    video.scan = ff_core::types::Scan::InterlacedTff;
+                }
+            }
+        }
+
+        final_file.quality = Some(report);
+        final_file.state = FileState::Ready;
+        state.files.update_file(final_file.clone()).await;
+
+        let _ = app.emit("files://state_changed", &final_file);
+        let _ = app.emit("file://updated", &final_file);
+
+        // Re-evaluate compat across all profiles
+        if let Some(ref media) = final_file.media {
+            let reg = state.profiles.read().await;
+            let mut summaries = Vec::new();
+            let mut cache = state.compat_cache.write().await;
+
+            for summ in reg.list_summaries() {
+                if !summ.enabled {
+                    continue;
+                }
+                if let Some(prof) = reg.get_profile(&summ.id) {
+                    let rep =
+                        ff_core::check_compat(media, final_file.quality.as_ref(), prof, &file_id);
+                    summaries.push(ff_core::compat_summary(&rep));
+                    cache.insert((file_id.clone(), summ.id.clone()), rep);
+                }
+            }
+
+            let _ = app.emit(
+                "compat://all",
+                &CompatAllEventPayload {
+                    file_id: file_id.clone(),
+                    summaries,
+                },
+            );
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn start_quality_scan(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    file_id: String,
+) -> Result<(), AppError> {
+    let app_clone = app.clone();
+    let state_clone = (*state).clone();
+    tauri::async_runtime::spawn(async move {
+        scan_task(app_clone, state_clone, file_id).await;
+    });
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn render_preview(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    file_id: String,
+    settings: ff_core::types::ExportSettings,
+    with_clip: bool,
+) -> Result<(), AppError> {
+    let file = state.files.get_file(&file_id).await.ok_or_else(|| {
+        AppError::new(
+            ErrorCode::Unreadable,
+            "File not found.",
+            Some(file_id.clone()),
+        )
+    })?;
+
+    let media = file
+        .media
+        .as_ref()
+        .ok_or_else(|| {
+            AppError::new(
+                ErrorCode::NotAVideo,
+                "Video not probed yet.",
+                Some(file_id.clone()),
+            )
+        })?
+        .clone();
+
+    let reg = state.profiles.read().await;
+    let profile = reg
+        .get_profile(&settings.profile_id)
+        .ok_or_else(|| {
+            AppError::new(
+                ErrorCode::ProfileInvalid,
+                "Profile not found.",
+                Some(settings.profile_id.clone()),
+            )
+        })?
+        .clone();
+    drop(reg);
+
+    let tools_status = {
+        let lock = state.tools.read().await;
+        lock.clone()
+            .ok_or_else(|| AppError::new(ErrorCode::ToolsMissing, "Tools not detected.", None))?
+    };
+
+    let tool_paths = match (tools_status.ffmpeg_path(), tools_status.ffprobe_path()) {
+        (Some(ffmpeg), Some(ffprobe)) => ff_core::types::ToolPaths {
+            ffmpeg,
+            ffprobe,
+            filters: tools_status.filters.clone(),
+        },
+        _ => {
+            return Err(AppError::new(
+                ErrorCode::ToolsMissing,
+                "FFmpeg path not found",
+                None,
+            ))
+        }
+    };
+
+    // Cancellation: cancel previous preview for this file_id
+    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    {
+        let mut map = state.preview_cancellations.write().await;
+        if let Some(old_cancel) = map.insert(file_id.clone(), cancel.clone()) {
+            old_cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    let source_path = PathBuf::from(&file.path);
+    let source_hash = file.stem.clone();
+    let cache_dir = state.paths.cache_dir.clone();
+    let findings = file
+        .quality
+        .as_ref()
+        .map(|q| q.findings.clone())
+        .unwrap_or_default();
+    let samples = file
+        .quality
+        .as_ref()
+        .map(|q| q.samples.clone())
+        .unwrap_or_default();
+
+    let app_handle = app.clone();
+    let f_id = file_id.clone();
+    let preview_hashes = state.preview_hashes.clone();
+
+    tauri::async_runtime::spawn(async move {
+        let app_prog = app_handle.clone();
+        let f_id_prog = f_id.clone();
+
+        let cancel_run = cancel.clone();
+        let res = tokio::task::spawn_blocking(move || {
+            ff_core::render_preview_sync(
+                &tool_paths,
+                &source_path,
+                &source_hash,
+                &media,
+                &profile,
+                &settings,
+                &findings,
+                &samples,
+                &cache_dir,
+                with_clip,
+                Some(cancel_run),
+                |done, total| {
+                    let _ = app_prog.emit(
+                        "preview://progress",
+                        &serde_json::json!({
+                            "file_id": f_id_prog,
+                            "done": done,
+                            "total": total,
+                        }),
+                    );
+                },
+            )
+        })
+        .await;
+
+        match res {
+            Ok(Ok(mut preview_result)) => {
+                preview_result.file_id = f_id.clone();
+                preview_hashes
+                    .write()
+                    .await
+                    .insert(f_id.clone(), preview_result.settings_hash.clone());
+                let _ = app_handle.emit("preview://ready", &preview_result);
+            }
+            Ok(Err(e)) => {
+                if e.code != ErrorCode::Cancelled {
+                    let _ = app_handle.emit(
+                        "preview://failed",
+                        &serde_json::json!({
+                            "file_id": f_id,
+                            "error": e,
+                        }),
+                    );
+                }
+            }
+            Err(join_err) => {
+                tracing::error!("Preview blocking task panicked: {join_err}");
+            }
+        }
+    });
+
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn get_full_res_sample(
+    state: tauri::State<'_, AppState>,
+    file_id: String,
+    index: u32,
+) -> Result<String, AppError> {
+    let file = state.files.get_file(&file_id).await.ok_or_else(|| {
+        AppError::new(
+            ErrorCode::Unreadable,
+            "File not found.",
+            Some(file_id.clone()),
+        )
+    })?;
+    let quality = file
+        .quality
+        .as_ref()
+        .ok_or_else(|| AppError::new(ErrorCode::Internal, "Quality scan not run yet.", None))?;
+    let sample = quality
+        .samples
+        .iter()
+        .find(|s| s.index == index)
+        .ok_or_else(|| AppError::new(ErrorCode::Internal, "Sample index not found", None))?;
+
+    let tools_status = {
+        let lock = state.tools.read().await;
+        lock.clone()
+            .ok_or_else(|| AppError::new(ErrorCode::ToolsMissing, "Tools not detected.", None))?
+    };
+
+    let tool_paths = match (tools_status.ffmpeg_path(), tools_status.ffprobe_path()) {
+        (Some(ffmpeg), Some(ffprobe)) => ff_core::types::ToolPaths {
+            ffmpeg,
+            ffprobe,
+            filters: tools_status.filters.clone(),
+        },
+        _ => {
+            return Err(AppError::new(
+                ErrorCode::ToolsMissing,
+                "FFmpeg path not found",
+                None,
+            ))
+        }
+    };
+
+    let source_path = PathBuf::from(&file.path);
+    let cache_dir = state.paths.cache_dir.clone();
+    let source_hash = file.stem.clone();
+
+    let full_path = ff_core::extract_full_res_sample(
+        &tool_paths,
+        &source_path,
+        &cache_dir,
+        &source_hash,
+        index,
+        sample.time_s,
+    )?;
+
+    Ok(full_path.to_string_lossy().to_string())
 }

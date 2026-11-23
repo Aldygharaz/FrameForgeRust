@@ -18,9 +18,30 @@ export const ExportActions: FC = () => {
   const upsertJob = useStore((s) => s.upsertJob);
   const setScreen = useStore((s) => s.setScreen);
   const showToast = useStore((s) => s.showToast);
+  const previews = useStore((s) => s.previews);
+  const previewProgress = useStore((s) => s.previewProgress);
 
   const selectedFile = selectedFileId ? files[selectedFileId] : null;
   const isCheckAction = exportSettings.action === 'check';
+  const isEnhanceAction = exportSettings.action === 'enhance';
+
+  const currentPreview = selectedFile ? previews[selectedFile.id] : null;
+  const currentProgress = selectedFile ? previewProgress[selectedFile.id] : null;
+  const isRenderingPreview = !!currentProgress;
+
+  const hasMatchingPreview =
+    currentPreview && planSummary && currentPreview.settings_hash === planSummary.settings_hash;
+
+  const needsPreviewFirst = isEnhanceAction && (!hasMatchingPreview || planSummary?.needs_preview);
+
+  const handlePreview = async () => {
+    if (!selectedFile || isRenderingPreview) return;
+    try {
+      await api.renderPreview(selectedFile.id, exportSettings, true);
+    } catch (err) {
+      console.error('Failed to trigger preview:', err);
+    }
+  };
 
   // Folder display
   const outputDir = exportSettings.output_dir || appSettings?.output_dir || 'Default folder';
@@ -119,13 +140,38 @@ export const ExportActions: FC = () => {
 
   const isNothingToChange = planSummary?.nothing_to_change ?? false;
 
+  const previewButtonLabel = isRenderingPreview
+    ? S.output.rendering(currentProgress?.done ?? 0, currentProgress?.total ?? 4)
+    : hasMatchingPreview
+    ? S.output.previewAgain
+    : S.output.preview;
+
   return (
     <div className="mt-auto flex flex-col gap-3 pt-3">
+      {/* Preview Button for Enhance Action */}
+      {isEnhanceAction && (
+        <Button
+          variant="secondary"
+          onClick={handlePreview}
+          disabled={!selectedFile || isRenderingPreview}
+          className="w-full h-10 rounded-[10px] text-[13px] font-medium"
+        >
+          {previewButtonLabel}
+        </Button>
+      )}
+
+      {/* Warning message if preview is required before export */}
+      {needsPreviewFirst && (
+        <p className="text-[11px] text-amber text-center m-0 leading-tight">
+          {S.output.previewFirst}
+        </p>
+      )}
+
       {isNothingToChange ? (
         <Button
           variant="secondary"
           onClick={handleExport}
-          disabled={!selectedFile || isExporting}
+          disabled={!selectedFile || isExporting || needsPreviewFirst}
           className="w-full h-12 rounded-[12px] text-[14px] font-medium"
         >
           {S.output.copyAnyway}
@@ -134,7 +180,7 @@ export const ExportActions: FC = () => {
         <button
           type="button"
           onClick={handleExport}
-          disabled={!selectedFile || isExporting}
+          disabled={!selectedFile || isExporting || needsPreviewFirst}
           className="w-full h-12 rounded-[12px] bg-ivory text-[#121212] text-[14px] font-medium flex items-center justify-center gap-3 transition-colors duration-140 hover:brightness-[1.04] active:brightness-[0.96] disabled:bg-disabled-bg disabled:text-text-faint disabled:cursor-not-allowed select-none cursor-pointer focus-visible:outline-2 focus-visible:outline-ivory focus-visible:outline-offset-2"
         >
           <span>{S.output.export}</span>

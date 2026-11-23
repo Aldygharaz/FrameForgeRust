@@ -11,6 +11,7 @@ import { SummaryTab } from './SummaryTab';
 import { SpecsTab, generateSpecsText } from './SpecsTab';
 import { DestinationList } from './DestinationList';
 import { ActionSegment } from './ActionSegment';
+import { CleanUpSection } from './CleanUpSection';
 import { CanvasSection } from './CanvasSection';
 import { AdvancedDisclosure } from './AdvancedDisclosure';
 import { PlanBox } from './PlanBox';
@@ -201,6 +202,7 @@ export const CheckScreen: FC<CheckScreenProps> = ({ isDragOver }) => {
         <ActionSegment />
         {exportSettings.action !== 'check' && (
           <>
+            {exportSettings.action === 'enhance' && <CleanUpSection />}
             <CanvasSection />
             <AdvancedDisclosure />
             <PlanBox />

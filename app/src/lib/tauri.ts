@@ -64,4 +64,10 @@ export const api = {
   getSettings: () => invoke<AppSettings>('get_settings'),
   saveSettings: (settings: AppSettings) =>
     invoke<AppSettings>('save_settings', { settings }),
+  startQualityScan: (fileId: string) =>
+    invoke<void>('start_quality_scan', { fileId }),
+  renderPreview: (fileId: string, settings: ExportSettings, withClip: boolean) =>
+    invoke<void>('render_preview', { fileId, settings, withClip }),
+  getFullResSample: (fileId: string, index: number) =>
+    invoke<string>('get_full_res_sample', { fileId, index }),
 };

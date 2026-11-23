@@ -45,6 +45,9 @@ pub fn run() {
             commands::retest_encoders,
             commands::get_settings,
             commands::save_settings,
+            commands::start_quality_scan,
+            commands::render_preview,
+            commands::get_full_res_sample,
         ])
         .run(tauri::generate_context!())
         .expect("error while running FrameForge");

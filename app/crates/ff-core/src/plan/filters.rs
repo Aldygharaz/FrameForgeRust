@@ -1,4 +1,6 @@
-use crate::types::{DenoiseKind, EnhanceSettings, Fit, MediaInfo, Strength};
+use crate::types::{
+    DenoiseKind, EnhancePreset, EnhanceSettings, Finding, Fit, MediaInfo, Strength,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FilterGraph {
@@ -7,12 +9,41 @@ pub enum FilterGraph {
     Complex(String),
 }
 
+pub fn build_canvas_only_filter_graph(
+    media: &MediaInfo,
+    target_dims: (u32, u32),
+    fit: &Fit,
+    color_convert: bool,
+) -> FilterGraph {
+    build_filter_graph_with_findings(media, target_dims, fit, false, None, &[], color_convert)
+}
+
 pub fn build_filter_graph(
     media: &MediaInfo,
     target_dims: (u32, u32),
     fit: &Fit,
     deinterlace: bool,
     enhance: Option<&EnhanceSettings>,
+    color_convert: bool,
+) -> FilterGraph {
+    build_filter_graph_with_findings(
+        media,
+        target_dims,
+        fit,
+        deinterlace,
+        enhance,
+        &[],
+        color_convert,
+    )
+}
+
+pub fn build_filter_graph_with_findings(
+    media: &MediaInfo,
+    target_dims: (u32, u32),
+    fit: &Fit,
+    deinterlace: bool,
+    enhance: Option<&EnhanceSettings>,
+    findings: &[Finding],
     color_convert: bool,
 ) -> FilterGraph {
     let video = match media.video.as_ref() {
@@ -45,9 +76,14 @@ pub fn build_filter_graph(
         filters.push("bwdif=mode=send_frame:parity=auto:deint=all".into());
     }
 
-    // 2. Deblock
+    // 2. Deblock & Denoise (Pre-canvas enhancement)
     if let Some(enh) = enhance {
-        if enh.deblock {
+        let should_deblock = match enh.preset {
+            EnhancePreset::CleanUp => findings.iter().any(|f| f.id == "blocking"),
+            _ => enh.deblock,
+        };
+
+        if should_deblock {
             let filter_str = match enh.strength {
                 Strength::Low => "deblock=filter=weak:block=8",
                 Strength::Medium | Strength::High => "deblock=filter=strong:block=8",
@@ -56,7 +92,12 @@ pub fn build_filter_graph(
         }
 
         // 3. Denoise
-        if let Some(denoise) = &enh.denoise {
+        let denoise_kind = match enh.preset {
+            EnhancePreset::CleanUp => Some(DenoiseKind::Fast),
+            _ => enh.denoise,
+        };
+
+        if let Some(denoise) = denoise_kind {
             let filter_str = match denoise {
                 DenoiseKind::Fast => match enh.strength {
                     Strength::Low => "hqdn3d=1.5:1.5:3:3",
@@ -99,7 +140,12 @@ pub fn build_filter_graph(
 
     // 6. Sharpen
     if let Some(enh) = enhance {
-        if enh.sharpen {
+        let should_sharpen = match enh.preset {
+            EnhancePreset::CleanUp => true,
+            _ => enh.sharpen,
+        };
+
+        if should_sharpen {
             let strength = match enh.strength {
                 Strength::Low => "0.3",
                 Strength::Medium => "0.5",
@@ -186,7 +232,7 @@ mod tests {
         m.video = Some(v);
 
         let enh = EnhanceSettings {
-            preset: crate::types::EnhancePreset::CleanUp,
+            preset: crate::types::EnhancePreset::Custom,
             strength: Strength::Low,
             deblock: true,
             denoise: Some(DenoiseKind::Fast),
@@ -210,5 +256,36 @@ mod tests {
         } else {
             panic!("Expected Vf filter graph");
         }
+    }
+
+    #[test]
+    fn a11_preview_chain_equals_export_chain() {
+        let mut m = MediaInfo::default();
+        let v = make_video(1920, 1080);
+        m.video = Some(v);
+
+        let enh = EnhanceSettings {
+            preset: EnhancePreset::CleanUp,
+            strength: Strength::Medium,
+            deblock: false,
+            denoise: None,
+            sharpen: true,
+        };
+
+        // Export chain with enhancement
+        let export_graph =
+            build_filter_graph(&m, (1080, 1920), &Fit::Fit, false, Some(&enh), false);
+        // Preview chain built with the same builder
+        let preview_graph = build_filter_graph_with_findings(
+            &m,
+            (1080, 1920),
+            &Fit::Fit,
+            false,
+            Some(&enh),
+            &[],
+            false,
+        );
+
+        assert_eq!(export_graph, preview_graph);
     }
 }

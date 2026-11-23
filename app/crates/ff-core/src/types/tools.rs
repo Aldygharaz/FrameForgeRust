@@ -14,6 +14,35 @@ pub struct ToolsStatus {
     pub encoders: Vec<EncoderInfo>,
 }
 
+impl ToolsStatus {
+    pub fn ffmpeg_path(&self) -> Option<std::path::PathBuf> {
+        self.ffmpeg
+            .as_ref()
+            .map(|t| std::path::PathBuf::from(&t.path))
+    }
+    pub fn ffprobe_path(&self) -> Option<std::path::PathBuf> {
+        self.ffprobe
+            .as_ref()
+            .map(|t| std::path::PathBuf::from(&t.path))
+    }
+    pub fn has_filter(&self, name: &str) -> bool {
+        self.filters.iter().any(|f| f.eq_ignore_ascii_case(name))
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ToolPaths {
+    pub ffmpeg: std::path::PathBuf,
+    pub ffprobe: std::path::PathBuf,
+    pub filters: Vec<String>,
+}
+
+impl ToolPaths {
+    pub fn has_filter(&self, name: &str) -> bool {
+        self.filters.iter().any(|f| f.eq_ignore_ascii_case(name))
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Debug, Clone, PartialEq, Eq)]
 #[ts(export)]
 pub struct ToolInfo {

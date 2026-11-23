@@ -218,3 +218,125 @@ pub fn build_plan(
         expected,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::*;
+
+    #[test]
+    fn settings_hash_preview_match() {
+        let mut media = MediaInfo::default();
+        let video = VideoInfo {
+            codec: "h264".into(),
+            codec_label: "H.264".into(),
+            profile: Some("High".into()),
+            level: None,
+            width: 1920,
+            height: 1080,
+            display_width: 1920,
+            display_height: 1080,
+            orientation: Orientation::Horizontal,
+            sar: Some(Rational { num: 1, den: 1 }),
+            dar_label: None,
+            pix_fmt: Some("yuv420p".into()),
+            bit_depth: Some(8),
+            bit_depth_inferred: false,
+            fps_nominal: None,
+            fps_avg: None,
+            is_vfr: Some(false),
+            bitrate: None,
+            bitrate_estimated: false,
+            scan: Scan::Progressive,
+            color_range: None,
+            color_primaries: None,
+            color_transfer: None,
+            color_space: None,
+            dynamic_range: DynamicRange::Sdr,
+            rotation: 0,
+        };
+        media.video = Some(video);
+        media.size_bytes = 1_000_000;
+        media.duration_s = Some(10.0);
+
+        let file = FileEntry {
+            id: "f1".into(),
+            path: "test.mp4".into(),
+            name: "test.mp4".into(),
+            stem: "test".into(),
+            size_bytes: 1_000_000,
+            state: FileState::Ready,
+            thumb_path: None,
+            poster_path: None,
+            media: Some(media),
+            quality: None,
+            error: None,
+        };
+
+        let registry = crate::profiles::ProfileRegistry::new();
+        let profile = registry.get_profile("youtube-standard").unwrap();
+
+        let tools = ToolsStatus {
+            ffmpeg: None,
+            ffprobe: None,
+            ok: true,
+            problem: None,
+            filters: vec![],
+            encoders: vec![],
+        };
+
+        let enhance = EnhanceSettings {
+            preset: EnhancePreset::CleanUp,
+            strength: Strength::Low,
+            deblock: false,
+            denoise: None,
+            sharpen: true,
+        };
+
+        let settings = ExportSettings {
+            profile_id: "youtube-standard".into(),
+            action: Action::Enhance,
+            canvas: Canvas::Keep,
+            fit: Fit::Fit,
+            enhance: Some(enhance),
+            quality: QualityMode::Balanced,
+            video_codec: VideoCodecChoice::H264,
+            force_cfr: false,
+            deinterlace: None,
+            audio: AudioChoice::Auto,
+            output_dir: std::env::temp_dir().to_string_lossy().to_string(),
+            encoder: EncoderChoice::Auto,
+        };
+
+        let reserved = HashSet::new();
+
+        // 1. Without preview -> needs_preview must be true
+        let ctx_no_preview = PlanCtx {
+            preview_hash: None,
+            reserved_paths: &reserved,
+            temp_jobs_dir: None,
+        };
+        let plan_no_preview =
+            build_plan(&file, profile, &settings, &tools, &ctx_no_preview).unwrap();
+        assert!(plan_no_preview.summary.needs_preview);
+
+        // 2. With wrong preview hash -> needs_preview must be true
+        let ctx_wrong_preview = PlanCtx {
+            preview_hash: Some("different_hash"),
+            reserved_paths: &reserved,
+            temp_jobs_dir: None,
+        };
+        let plan_wrong = build_plan(&file, profile, &settings, &tools, &ctx_wrong_preview).unwrap();
+        assert!(plan_wrong.summary.needs_preview);
+
+        // 3. With matching preview hash -> needs_preview must be false
+        let matching_hash = plan_no_preview.summary.settings_hash.clone();
+        let ctx_matching = PlanCtx {
+            preview_hash: Some(&matching_hash),
+            reserved_paths: &reserved,
+            temp_jobs_dir: None,
+        };
+        let plan_matched = build_plan(&file, profile, &settings, &tools, &ctx_matching).unwrap();
+        assert!(!plan_matched.summary.needs_preview);
+    }
+}

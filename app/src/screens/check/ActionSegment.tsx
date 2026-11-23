@@ -11,7 +11,20 @@ export const ActionSegment: FC = () => {
   const action = exportSettings.action;
 
   const handleActionChange = (newAction: Action) => {
-    setExportSettings({ action: newAction });
+    if (newAction === 'enhance' && !exportSettings.enhance) {
+      setExportSettings({
+        action: newAction,
+        enhance: {
+          preset: 'clean_up',
+          strength: 'low',
+          deblock: false,
+          denoise: null,
+          sharpen: false,
+        },
+      });
+    } else {
+      setExportSettings({ action: newAction });
+    }
   };
 
   const hint =
@@ -26,7 +39,7 @@ export const ActionSegment: FC = () => {
       <LabelCaps>{S.output.action}</LabelCaps>
       <div
         role="group"
-        className="grid grid-cols-2 p-[3px] rounded-[10px] bg-raised gap-1"
+        className="grid grid-cols-3 p-[3px] rounded-[10px] bg-raised gap-1"
       >
         <button
           type="button"
@@ -51,6 +64,18 @@ export const ActionSegment: FC = () => {
           }`}
         >
           {S.output.optimize}
+        </button>
+        <button
+          type="button"
+          aria-pressed={action === 'enhance'}
+          onClick={() => handleActionChange('enhance')}
+          className={`h-[34px] rounded-[8px] text-[12px] font-medium transition-colors cursor-pointer select-none focus-visible:outline-2 focus-visible:outline-ivory focus-visible:outline-offset-2 ${
+            action === 'enhance'
+              ? 'bg-seg-on text-text'
+              : 'bg-transparent text-text-muted hover:text-text'
+          }`}
+        >
+          {S.output.enhance}
         </button>
       </div>
       <p className="text-[12px] text-text-muted m-0">{hint}</p>

@@ -1,0 +1,68 @@
+# FRAMEFORGE — Test & Calibration Documentation
+
+## 1. Phase 5 Quality Indicator Calibration (Measured Data)
+
+Tuned against media in `app/testdata/` generated with `app/scripts/gen-testmedia.ps1`.
+FFmpeg version: 7.0+
+Test execution command: `cargo test --manifest-path app/Cargo.toml -p ff-core quality_testdata_calibration -- --ignored --nocapture`
+
+### Measured Metrics Summary Table
+
+| Test File | YDIF (Noise) | Blur Mean | Interlaced Dominant | Black Segments | Freeze Segments | Crop H / Ratio | BPP (H.264) | Resulting Findings | Status |
+|---|---|---|---|---|---|---|---|---|---|
+| `h264_1080p30_169.mp4` (clean) | 2.36 | 4.72 | 0.00 (0%) | 0 (0.0s) | 0 (0.0s) | 1080 (1.00) | 0.102 | *(None)* | **PASS (Clean)** |
+| `noisy.mp4` | **10.77** | 3.78 | 0.00 (0%) | 0 (0.0s) | 0 (0.0s) | 1080 (1.00) | 0.073 | `noise` (High) | **PASS** |
+| `blocky.mp4` | 0.95 | 8.31 | 0.00 (0%) | 0 (0.0s) | 0 (0.0s) | 1080 (1.00) | **0.002** | `low_bitrate` (High) | **PASS** |
+| `soft.mp4` | 1.50 | **13.74** | 0.00 (0%) | 0 (0.0s) | 0 (0.0s) | 1080 (1.00) | **0.014** | `blur` (High), `low_bitrate` | **PASS** |
+| `black_segment.mp4` | 2.58 | NaN | 0.00 (0%) | **1 (2.0s)** | **1 (2.0s)** | 1080 (1.00) | 0.103 | `black_frames` (High), `frozen_frames` | **PASS** |
+| `freeze_segment.mp4` | 1.59 | 4.64 | 0.00 (0%) | 0 (0.0s) | **1 (3.1s)** | 1080 (1.00) | 0.102 | `frozen_frames` (High) | **PASS** |
+| `interlaced_1080i.mp4` | 2.24 | 4.53 | **1.00 (100% TFF)** | 0 (0.0s) | 0 (0.0s) | 1080 (1.00) | 0.131 | `interlacing` (High) | **PASS** |
+| `letterbox.mp4` | 1.75 | 4.54 | 0.44 (44%) | 0 (0.0s) | 0 (0.0s) | **800 (0.74)** | 0.074 | `letterbox` (High) | **PASS** |
+
+### Calibration Decisions & Rationale
+
+1. **Noise (`signalstats YDIF`):**
+   - Clean reference measures `2.36`.
+   - `noisy.mp4` measures `10.77`.
+   - `NOISE_THRESHOLD_YDIF = 6.0` (`extreme_factor = 1.5`).
+   - Clear separation between clean (2.36) and noisy (10.77).
+
+2. **Blur (`blurdetect`):**
+   - Clean reference measures `4.72`.
+   - `soft.mp4` measures `13.74`.
+   - `BLUR_THRESHOLD = 9.0` (`extreme_factor = 1.4`).
+   - Clear separation between clean (4.72) and soft (13.74).
+
+3. **Macroblocking & Compression Artifacts (`blockdetect` vs `BPP`):**
+   - FFmpeg's `blockdetect` filter measures 8x8 block boundary contrast. On synthetic media (`testsrc2`), sharp geometric shapes and text render high high-frequency grid contrast (> 110.0), whereas heavily compressed files (`blocky.mp4`) measure `36.9` because severe quantization blurs the sharp edges.
+   - Per Phase 5 Step 3 (*"If one indicator can't separate clean from degraded reliably, mark it unavailable rather than shipping a noisy detector"*), `blockdetect` is marked `Unavailable` in `QualityReport.unavailable`.
+   - Compression artifact risk is evaluated reliably using Bits-Per-Pixel (`bpp = bitrate / (width * height * fps)`).
+   - `BPP_H264_VERY_LOW = 0.03`, `BPP_H264_LOW = 0.05`. Clean file measures `0.102` (clear), `blocky.mp4` measures `0.002` (flagged `low_bitrate` with High confidence, suggests `clean_up_low`).
+
+4. **Interlacing (`idet`):**
+   - Real interlaced content (`interlaced_1080i.mp4`) exhibits a uniform dominant field cadence: 100% TFF (`Multi frame detection: TFF: 60 BFF: 0 Progressive: 0`).
+   - Progressive scrolling text can produce erratic mixed TFF/BFF frame classifications in `idet`.
+   - `INTERLACED_RATIO_THRESHOLD = 0.60` dominant field ratio ensures real interlaced content is detected while eliminating false positives on progressive letterboxed content.
+
+5. **Black & Freeze Detection (`blackdetect`, `freezedetect`):**
+   - Exact detectors. Minimum durations: Black >= 0.5s, Freeze >= 2.0s.
+   - Clean file has 0 detections.
+   - `black_segment.mp4` and `freeze_segment.mp4` accurately detect their exact intervals.
+
+6. **Letterbox Padding (`cropdetect`):**
+   - Clean file crop height is 1080 (ratio 1.00).
+   - `letterbox.mp4` crop height is 800 (ratio 0.74 < 0.90).
+   - Accurately flagged.
+
+---
+
+## 2. Enhancement & Preview Engine Verification
+
+- `preview_renders_8_pngs`:
+  - Renders 4 sample picks -> 4 original PNGs + 4 processed PNGs in cache.
+  - Generates 3-second comparison clip `clip.mp4`.
+  - Estimates export size extrapolated from 3-second processed slice.
+  - Verification: all 8 files exist, file sizes > 0, original bytes != processed bytes.
+- `enhanced_export_validates`:
+  - Enqueues job with `Action::Enhance`, `CleanUp` preset (Low strength, deblock, denoise, sharpen).
+  - Verifies export through `JobManager` worker loop and passes `validate_output`.

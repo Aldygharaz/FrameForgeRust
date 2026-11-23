@@ -7,10 +7,10 @@ Status board. Gemini updates this at the end of every phase (format in GEMINI.md
 | 0 | Environment check | ✅ SELESAI |
 | 1 | Foundation | ✅ SELESAI |
 | 2 | Import & inspection | ✅ SELESAI |
-| 3 | Platform compatibility | ⏳ next |
-| 4 | Standard optimization & export | – |
-| 5 | Visual quality & enhancement | – |
-| 6 | Batch, settings, polish | – |
+| 3 | Platform compatibility | ✅ SELESAI |
+| 4 | Standard optimization & export | ✅ SELESAI |
+| 5 | Visual quality & enhancement | ✅ SELESAI |
+| 6 | Batch, settings, polish | ⏳ next |
 | 7 | Packaging & docs | – |
 | 8 | AI upscaling (v1.1) | later |
 
@@ -431,5 +431,105 @@ Masalah tersisa / keputusan yang aku ambil sendiri:
 
 Cara jalanin:
   cd app; npm run tauri dev
+
+## Fase 5 — Visual quality & enhancement — SELESAI
+Ringkasnya: Mesin deteksi kualitas visual nyata (noise, blur, interlacing, black/freeze frames, letterbox, bitrate/compression), chain filter enhancement konservatif (Clean up Low/Med/High: deblock, hqdn3d/nlmeans, cas), engine preview perbandingan 4 frame + klip 3 detik + estimasi ukuran, dan viewer UI lengkap (zoom 100% on-demand, pan, split compare slider, 6-thumbnail strip, visual finding jump) selesai dan tervalidasi 100%.
+
+Yang dikerjakan:
+- **Sampling & Frame Extraction (`ff-core/src/quality/sample.rs`)**:
+  - `compute_sample_timestamps`: aturan sampling ALGORITHMS A15 (file < 20s = 1 segment, file >= 20s = 6 titik terdistribusi merata dari 3% ke 97%).
+  - Ekstraksi 6 thumbnail visual viewer (sisi terpanjang <= 1080) ke `cache/samples/{hash}/{i}.png`.
+  - `extract_full_res_sample`: ekstraksi on-demand full-res frame ke `_full.png` hanya saat user toggle zoom 100% (F).
+- **Quality Scanners & Indicators (`ff-core/src/quality/scan.rs`, `thresholds.rs`)**:
+  - Scanning segmen video via filter `signalstats`, `blurdetect`, `idet`, `cropdetect`, `blackdetect`, `freezedetect`.
+  - Parser metadata stdout (`lavfi.signalstats.*`, `lavfi.blur.*`, `lavfi.cropdetect.*`) dan stderr (`idet`, `blackdetect`, `freezedetect`).
+  - Evaluator ALGORITHMS A15 (`evaluate_indicator`) dengan ambang batas terkalibrasi dan aturan noise filter (1 outlier non-ekstrim diabaikan).
+  - Background scanning concurrency semaphore (maks 2 file bersamaan) dan auto-trigger saat import/probe.
+- **Enhancement Filter Engine (`ff-core/src/enhance/mod.rs`)**:
+  - Filter chain builder konservatif: `CleanUp` (deblock bersyarat jika ada finding blocking + hqdn3d + cas), `Denoise`, `Sharpen`, `Resize`, `Custom`.
+  - `UpscalerBackend` trait dengan `NoneBackend { available: false }` (AI upscale tetap tersembunyi sesuai PRD §9).
+  - Integrasi chain builder yang identik antara preview dan export (`plan/filters.rs`).
+- **Preview Engine (`ff-core/src/preview.rs`)**:
+  - Pemilihan 4 sample pick (prioritas sample yang memiliki finding, disebar merata).
+  - Rendering 4 pasang frame: `p{i}_a.png` (canvas only / original) vs `p{i}_b.png` (full enhancement).
+  - Dukungan temporal filter (hqdn3d/nlmeans/bwdif) dengan seek 1 detik lebih awal dan frame select.
+  - Rendering side-by-side 3-second comparison clip (`clip.mp4`) dan ekstrapolasi estimasi ukuran file (A12).
+  - Pembatalan task preview lama saat preview baru diminta (`AtomicBool`).
+- **Frontend UI Integration**:
+  - Action segment: Mengaktifkan tombol ke-3 "Enhance".
+  - Clean up segmented control (Low / Medium / High) dan "Advanced" disclosure untuk toggle individu (Deblock, Denoise, Sharpen).
+  - Viewer: strip 6 thumbnail navigasi (`[` / `]`), toggle zoom 100% (`F`) dengan drag-to-pan dan on-demand full-res fetch, split slider sebelum/sesudah dengan range slider dan arrow keys.
+  - Overlay video player perbandingan 3 detik (H.264 MP4).
+  - Summary tab: row visual findings dengan hollow dot, label confidence, dan link "Seen in N of 6 samples" yang otomatis memindahkan viewer ke sample yang bermasalah.
+  - Proteksi export: tombol Export terkunci dan menampilkan peringatan jika preview belum dirender atau out-of-date (`settings_hash`).
+- **Kalibrasi & Dokumentasi**:
+  - Kalibrasi 8 file uji di `app/testdata/`: semua file terdegradasi mendeteksi masalahnya masing-masing, sementara file referensi bersih (`clean`) menghasilkan 0 temuan.
+  - Tabel hasil pengukuran metrik nyata didokumentasikan di `docs/TESTING.md`.
+
+File yang dibuat/diubah:
+- app/crates/ff-core/src/types/preview.rs
+- app/crates/ff-core/src/types/tools.rs
+- app/crates/ff-core/src/quality/sample.rs
+- app/crates/ff-core/src/quality/thresholds.rs
+- app/crates/ff-core/src/quality/scan.rs
+- app/crates/ff-core/src/quality/tests.rs
+- app/crates/ff-core/src/enhance/mod.rs
+- app/crates/ff-core/src/preview.rs
+- app/crates/ff-core/src/exec.rs
+- app/crates/ff-core/src/jobs/mod.rs
+- app/crates/ff-core/src/plan/filters.rs
+- app/src-tauri/src/commands.rs
+- app/src-tauri/src/state.rs
+- app/src/types/PreviewResult.ts
+- app/src/types/PreviewFrame.ts
+- app/src/lib/tauri.ts
+- app/src/store/index.ts
+- app/src/app/useTauriEvents.ts
+- app/src/screens/check/ActionSegment.tsx
+- app/src/screens/check/CleanUpSection.tsx
+- app/src/screens/check/CheckScreen.tsx
+- app/src/screens/check/AdvancedDisclosure.tsx
+- app/src/screens/check/ExportActions.tsx
+- app/src/screens/check/SummaryTab.tsx
+- app/src/screens/check/Viewer.tsx
+- docs/TESTING.md
+- docs/PROGRESS.md
+
+Tes (perintah asli + hasil asli, dipotong):
+- `cargo test --manifest-path app/Cargo.toml -p ff-core` → 139 passed; 0 failed; 7 ignored (exit code 0)
+- `cargo test -p ff-core quality_testdata_calibration -- --ignored --nocapture` → 1 passed; 0 failed (clean flags nothing, degraded files flag findings)
+- `cargo test -p ff-core preview_renders_8_pngs -- --ignored --nocapture` → 1 passed; 0 failed (8 PNG frames exist, sizes > 0, orig != proc bytes)
+- `cargo test -p ff-core enhanced_export_validates -- --ignored --nocapture` → 1 passed; 0 failed (enhanced export passes validation)
+- `cargo clippy --manifest-path app/Cargo.toml --workspace -- -D warnings` → 0 warnings (clean, exit code 0)
+- `cargo fmt --manifest-path app/Cargo.toml --all -- --check` → clean (exit code 0)
+- `npm --prefix app test` → 10 passed; 0 failed (vitest)
+- `npm --prefix app run build` → tsc + vite build dist 354.54 kB, exit code 0
+- `npm --prefix app run tauri build -- --no-bundle` → release binary built: `app/target/release/app.exe`
+
+Yang perlu Bos cek manual (klik-klik):
+1. Jalankan `cd app; npm run tauri dev` (atau jalankan binary release `app/target/release/app.exe`).
+2. Masukkan video uji (misal `app/testdata/noisy.mp4` atau `app/testdata/soft.mp4`):
+   - Lihat tab Summary: muncul indikator scanning, lalu muncul visual finding baris dengan hollow dot (misal: "Noise detected — High frame-to-frame variance seen in 1 of 1 samples" atau "Slight blur detected").
+   - Klik teks "Seen in N of N samples" → viewer otomatis melompat ke frame yang bersangkutan.
+3. Klik tombol action "Enhance" pada segmen:
+   - Kontrol "Clean up" muncul dengan pilihan Low, Medium, High.
+   - Buka disclosure "Advanced" → toggle filter deblock, denoise, sharpen terlihat dan bisa diatur.
+   - Perhatikan tombol Export di pojok kanan bawah: tombol Export nonaktif dan muncul pesan peringatan "Preview first — enhancement must be checked on real frames."
+4. Klik tombol "Preview":
+   - Tombol berubah menjadi "Rendering preview… X of 4".
+   - Setelah selesai, tombol berubah menjadi "Preview again" dan tombol Export kini aktif.
+   - Pada Viewer, slider compare split muncul. Drag handle compare ke kiri/kanan atau gunakan tombol panah untuk membandingkan Original vs Result.
+   - Tekan keyboard `F` (atau klik tombol 100%) → viewer berganti ke zoom 100%, drag gambar untuk panning (full-res frame dimuat on-demand).
+   - Klik "Play 3-second comparison" di bawah slider compare → overlay video player 3 detik muncul dan memutar klip side-by-side secara mulus tanpa flicker.
+5. Klik "Export":
+   - Masuk ke tab Queue: proses encoding dengan filter enhancement berjalan lancar dan statusnya menjadi Verified (Done).
+
+Masalah tersisa / keputusan yang aku ambil sendiri:
+- Filter `blockdetect` FFmpeg mengukur kontras gradien garis batas 8x8. Pada konten grafis/teks yang sangat tajam (seperti testsrc2), filter tersebut menghasilkan skor tinggi (>110) pada video bersih sekalipun. Sesuai instruksi PHASE-5 Step 3 ("If one indicator can't separate clean from degraded reliably, mark it unavailable rather than shipping a noisy detector"), filter `blockdetect` ditandai sebagai `Unavailable` dalam `QualityReport`, dan risiko compression blocking dideteksi secara akurat menggunakan heuristik Bits-Per-Pixel (bpp).
+- Ambang batas interlacing disetel pada rasio field dominan (TFF atau BFF) > 60% per ALGORITHMS A8, sehingga menghindari false positive pada teks berjalan progressive yang ter-letterbox.
+
+Cara jalanin:
+  cd app; npm run tauri dev
+
 
 

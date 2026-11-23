@@ -68,6 +68,79 @@ pub async fn run_capture(
     }
 }
 
+pub fn spawn_child_sync(
+    program: &Path,
+    args: &[&str],
+    cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+) -> Result<Captured, AppError> {
+    if let Some(c) = &cancel {
+        if c.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(AppError {
+                code: ErrorCode::Cancelled,
+                message: "Command cancelled".into(),
+                detail: None,
+            });
+        }
+    }
+
+    let mut cmd = std::process::Command::new(program);
+    cmd.args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    let mut child = cmd.spawn().map_err(AppError::from)?;
+
+    if let Some(c) = cancel {
+        loop {
+            if c.load(std::sync::atomic::Ordering::Relaxed) {
+                let _ = child.kill();
+                return Err(AppError {
+                    code: ErrorCode::Cancelled,
+                    message: "Command cancelled".into(),
+                    detail: None,
+                });
+            }
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    let mut stdout_buf = Vec::new();
+                    let mut stderr_buf = Vec::new();
+                    if let Some(mut out) = child.stdout.take() {
+                        use std::io::Read;
+                        let _ = out.read_to_end(&mut stdout_buf);
+                    }
+                    if let Some(mut err) = child.stderr.take() {
+                        use std::io::Read;
+                        let _ = err.read_to_end(&mut stderr_buf);
+                    }
+                    return Ok(Captured {
+                        status: status.code().unwrap_or(-1),
+                        stdout: String::from_utf8_lossy(&stdout_buf).into_owned(),
+                        stderr: String::from_utf8_lossy(&stderr_buf).into_owned(),
+                    });
+                }
+                Ok(None) => {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                Err(e) => return Err(AppError::from(e)),
+            }
+        }
+    } else {
+        let out = child.wait_with_output().map_err(AppError::from)?;
+        Ok(Captured {
+            status: out.status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+        })
+    }
+}
+
 /// Maps FFmpeg/FFprobe stderr output to typed AppError.
 pub fn map_error(stderr: &str) -> AppError {
     let lower = stderr.to_lowercase();

@@ -163,6 +163,70 @@ export const AdvancedDisclosure: FC = () => {
               </button>
             </div>
           </div>
+
+          {/* Enhancement Steps (Only in Enhance mode) */}
+          {exportSettings.action === 'enhance' && (
+            <div className="flex flex-col gap-2 pt-2 border-t border-line">
+              <span className="text-[11px] font-medium text-text-muted">Enhancement steps</span>
+              <label className="flex items-center justify-between cursor-pointer select-none">
+                <span className="text-[11px] text-text">Deblock</span>
+                <input
+                  type="checkbox"
+                  checked={exportSettings.enhance?.deblock ?? false}
+                  onChange={(e) =>
+                    setExportSettings({
+                      enhance: {
+                        preset: 'custom',
+                        strength: exportSettings.enhance?.strength ?? 'low',
+                        deblock: e.target.checked,
+                        denoise: exportSettings.enhance?.denoise ?? null,
+                        sharpen: exportSettings.enhance?.sharpen ?? false,
+                      },
+                    })
+                  }
+                  className="w-4 h-4 rounded border-line bg-bg accent-ivory cursor-pointer"
+                />
+              </label>
+              <label className="flex items-center justify-between cursor-pointer select-none">
+                <span className="text-[11px] text-text">Denoise</span>
+                <input
+                  type="checkbox"
+                  checked={exportSettings.enhance?.denoise !== null && exportSettings.enhance?.denoise !== undefined}
+                  onChange={(e) =>
+                    setExportSettings({
+                      enhance: {
+                        preset: 'custom',
+                        strength: exportSettings.enhance?.strength ?? 'low',
+                        deblock: exportSettings.enhance?.deblock ?? false,
+                        denoise: e.target.checked ? 'fast' : null,
+                        sharpen: exportSettings.enhance?.sharpen ?? false,
+                      },
+                    })
+                  }
+                  className="w-4 h-4 rounded border-line bg-bg accent-ivory cursor-pointer"
+                />
+              </label>
+              <label className="flex items-center justify-between cursor-pointer select-none">
+                <span className="text-[11px] text-text">Sharpen</span>
+                <input
+                  type="checkbox"
+                  checked={exportSettings.enhance?.sharpen ?? false}
+                  onChange={(e) =>
+                    setExportSettings({
+                      enhance: {
+                        preset: 'custom',
+                        strength: exportSettings.enhance?.strength ?? 'low',
+                        deblock: exportSettings.enhance?.deblock ?? false,
+                        denoise: exportSettings.enhance?.denoise ?? null,
+                        sharpen: e.target.checked,
+                      },
+                    })
+                  }
+                  className="w-4 h-4 rounded border-line bg-bg accent-ivory cursor-pointer"
+                />
+              </label>
+            </div>
+          )}
         </div>
       )}
     </div>

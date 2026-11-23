@@ -2,6 +2,7 @@ pub mod compat;
 pub mod job;
 pub mod media;
 pub mod plan;
+pub mod preview;
 pub mod profile;
 pub mod quality;
 pub mod settings;
@@ -11,6 +12,7 @@ pub use compat::*;
 pub use job::*;
 pub use media::*;
 pub use plan::*;
+pub use preview::*;
 pub use profile::*;
 pub use quality::*;
 pub use settings::*;
@@ -77,6 +79,8 @@ mod tests {
         let _ = EstimateBasis::export();
         let _ = SizeEstimate::export();
         let _ = PlanSummary::export();
+        let _ = PreviewResult::export();
+        let _ = PreviewFrame::export();
 
         let _ = JobState::export();
         let _ = ValidationResult::export();

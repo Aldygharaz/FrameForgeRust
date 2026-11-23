@@ -8,6 +8,7 @@ import type { ExportSettings } from '../types/ExportSettings';
 import type { PlanSummary } from '../types/PlanSummary';
 import type { Job } from '../types/Job';
 import type { AppSettings } from '../types/AppSettings';
+import type { PreviewResult } from '../types/PreviewResult';
 
 export type Screen = 'check' | 'queue' | 'profiles' | 'settings' | 'about';
 export type CheckTab = 'summary' | 'specs';
@@ -48,6 +49,13 @@ export interface StoreState {
   planSummary: PlanSummary | null;
   appSettings: AppSettings | null;
 
+  // Previews & Viewer
+  previews: Record<string, PreviewResult>;
+  previewProgress: Record<string, { done: number; total: number } | null>;
+  viewerSampleIndex: number;
+  viewerSplit: number;
+  activeFullResFrame: string | null;
+
   // Jobs / Queue
   jobs: Record<string, Job>;
   jobOrder: string[];
@@ -73,6 +81,12 @@ export interface StoreState {
   setExportSettings: (partial: Partial<ExportSettings>) => void;
   setPlanSummary: (plan: PlanSummary | null) => void;
   setAppSettings: (settings: AppSettings) => void;
+
+  setPreviewResult: (fileId: string, result: PreviewResult) => void;
+  setPreviewProgress: (fileId: string, progress: { done: number; total: number } | null) => void;
+  setViewerSampleIndex: (idx: number) => void;
+  setViewerSplit: (split: number) => void;
+  setActiveFullResFrame: (path: string | null) => void;
 
   setJobs: (jobs: Job[]) => void;
   upsertJob: (job: Job) => void;
@@ -101,6 +115,12 @@ export const useStore = create<StoreState>((set) => ({
   exportSettings: defaultExportSettings,
   planSummary: null,
   appSettings: null,
+
+  previews: {},
+  previewProgress: {},
+  viewerSampleIndex: 0,
+  viewerSplit: 0.5,
+  activeFullResFrame: null,
 
   jobs: {},
   jobOrder: [],
@@ -204,6 +224,24 @@ export const useStore = create<StoreState>((set) => ({
         output_dir: state.exportSettings.output_dir || appSettings.output_dir,
       },
     })),
+
+  setPreviewResult: (fileId, result) =>
+    set((state) => ({
+      previews: { ...state.previews, [fileId]: result },
+      previewProgress: { ...state.previewProgress, [fileId]: null },
+    })),
+
+  setPreviewProgress: (fileId, progress) =>
+    set((state) => ({
+      previewProgress: { ...state.previewProgress, [fileId]: progress },
+    })),
+
+  setViewerSampleIndex: (viewerSampleIndex) =>
+    set({ viewerSampleIndex, activeFullResFrame: null }),
+
+  setViewerSplit: (viewerSplit) => set({ viewerSplit }),
+
+  setActiveFullResFrame: (activeFullResFrame) => set({ activeFullResFrame }),
 
   setJobs: (jobs) => {
     const jobMap: Record<string, Job> = {};

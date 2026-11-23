@@ -71,6 +71,9 @@ pub struct AppState {
     pub compat_cache: Arc<RwLock<HashMap<(String, String), CompatReport>>>,
     pub jobs: Arc<JobManager>,
     pub settings: Arc<RwLock<AppSettings>>,
+    pub scan_semaphore: Arc<tokio::sync::Semaphore>,
+    pub preview_cancellations: Arc<RwLock<HashMap<String, Arc<std::sync::atomic::AtomicBool>>>>,
+    pub preview_hashes: Arc<RwLock<HashMap<String, String>>>,
 }
 
 impl AppState {
@@ -121,6 +124,9 @@ impl AppState {
             compat_cache: Arc::new(RwLock::new(HashMap::new())),
             jobs: job_manager,
             settings: Arc::new(RwLock::new(default_settings)),
+            scan_semaphore: Arc::new(tokio::sync::Semaphore::new(2)),
+            preview_cancellations: Arc::new(RwLock::new(HashMap::new())),
+            preview_hashes: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 }
