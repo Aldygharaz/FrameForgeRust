@@ -1,6 +1,6 @@
 import { useEffect, useCallback } from 'react';
 import { open } from '@tauri-apps/plugin-dialog';
-import { useStore } from '../store';
+import { useStore, type Screen } from '../store';
 import { api } from '../lib/tauri';
 
 export async function openVideoPicker() {
@@ -28,8 +28,16 @@ export async function openVideoPicker() {
 
 export function useShortcuts() {
   const selectedFileId = useStore((s) => s.selectedFileId);
+  const selectedFileIds = useStore((s) => s.selectedFileIds);
   const zoomMode = useStore((s) => s.zoomMode);
   const setZoomMode = useStore((s) => s.setZoomMode);
+  const setScreen = useStore((s) => s.setScreen);
+  const viewerSampleIndex = useStore((s) => s.viewerSampleIndex);
+  const setViewerSampleIndex = useStore((s) => s.setViewerSampleIndex);
+  const files = useStore((s) => s.files);
+
+  const selectedFile = selectedFileId ? files[selectedFileId] : null;
+  const sampleCount = selectedFile?.quality?.samples?.length ?? 4;
 
   const handleKeyDown = useCallback(
     (e: KeyboardEvent) => {
@@ -41,19 +49,36 @@ export function useShortcuts() {
         return;
       }
 
-      // Ctrl + O
+      // Ctrl + 1..5 screen navigation
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) {
+        const screenMap: Record<string, Screen> = {
+          '1': 'check',
+          '2': 'queue',
+          '3': 'profiles',
+          '4': 'settings',
+          '5': 'about',
+        };
+        if (e.key in screenMap) {
+          e.preventDefault();
+          setScreen(screenMap[e.key]);
+          return;
+        }
+      }
+
+      // Ctrl + O -> open picker
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') {
         e.preventDefault();
         openVideoPicker();
         return;
       }
 
-      // Delete key
+      // Delete key -> remove selected file(s)
       if (e.key === 'Delete') {
-        if (selectedFileId) {
+        const toRemove = selectedFileIds.length > 0 ? selectedFileIds : (selectedFileId ? [selectedFileId] : []);
+        if (toRemove.length > 0) {
           e.preventDefault();
-          api.removeFile(selectedFileId).catch((err) => {
-            console.error('Failed to remove file:', err);
+          Promise.all(toRemove.map((id) => api.removeFile(id))).catch((err) => {
+            console.error('Failed to remove files:', err);
           });
         }
         return;
@@ -65,8 +90,31 @@ export function useShortcuts() {
         setZoomMode(zoomMode === 'fit' ? '100' : 'fit');
         return;
       }
+
+      // [ and ] keys -> sample navigation
+      if (!e.ctrlKey && !e.altKey && !e.metaKey) {
+        if (e.key === '[') {
+          e.preventDefault();
+          setViewerSampleIndex((viewerSampleIndex - 1 + sampleCount) % sampleCount);
+          return;
+        }
+        if (e.key === ']') {
+          e.preventDefault();
+          setViewerSampleIndex((viewerSampleIndex + 1) % sampleCount);
+          return;
+        }
+      }
     },
-    [selectedFileId, zoomMode, setZoomMode]
+    [
+      selectedFileId,
+      selectedFileIds,
+      zoomMode,
+      setZoomMode,
+      setScreen,
+      viewerSampleIndex,
+      setViewerSampleIndex,
+      sampleCount,
+    ]
   );
 
   useEffect(() => {

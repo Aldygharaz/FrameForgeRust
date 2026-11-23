@@ -9,6 +9,7 @@ import type { PlanSummary } from '../types/PlanSummary';
 import type { Job } from '../types/Job';
 import type { AppSettings } from '../types/AppSettings';
 import type { PreviewResult } from '../types/PreviewResult';
+import type { BatchPlanResult } from '../types/BatchPlanResult';
 
 export type Screen = 'check' | 'queue' | 'profiles' | 'settings' | 'about';
 export type CheckTab = 'summary' | 'specs';
@@ -35,18 +36,21 @@ export interface StoreState {
   files: Record<string, FileEntry>;
   fileOrder: string[];
   selectedFileId: string | null;
+  selectedFileIds: string[];
   activeTab: CheckTab;
   zoomMode: ZoomMode;
 
   // Profiles & Compat state
   profiles: ProfileSummary[];
   selectedProfileId: string | null;
+  selectedProfileIds: string[];
   compatAll: Record<string, CompatSummary[]>; // file_id -> summaries
   compat: Record<string, CompatReport>; // `${file_id}:${profile_id}` -> report
 
   // Export & Plan
   exportSettings: ExportSettings;
   planSummary: PlanSummary | null;
+  batchPlanResult: BatchPlanResult | null;
   appSettings: AppSettings | null;
 
   // Previews & Viewer
@@ -70,16 +74,19 @@ export interface StoreState {
   upsertFile: (file: FileEntry) => void;
   removeFile: (id: string) => void;
   selectFile: (id: string | null) => void;
+  toggleSelectFile: (id: string, isCtrl: boolean, isShift: boolean) => void;
   setActiveTab: (tab: CheckTab) => void;
   setZoomMode: (mode: ZoomMode) => void;
 
   setProfiles: (profiles: ProfileSummary[]) => void;
   setSelectedProfileId: (id: string | null) => void;
+  toggleSelectProfile: (id: string, isShift: boolean) => void;
   setCompatAll: (fileId: string, summaries: CompatSummary[]) => void;
   setCompatReport: (fileId: string, profileId: string, report: CompatReport) => void;
 
   setExportSettings: (partial: Partial<ExportSettings>) => void;
   setPlanSummary: (plan: PlanSummary | null) => void;
+  setBatchPlanResult: (res: BatchPlanResult | null) => void;
   setAppSettings: (settings: AppSettings) => void;
 
   setPreviewResult: (fileId: string, result: PreviewResult) => void;
@@ -104,16 +111,19 @@ export const useStore = create<StoreState>((set) => ({
   files: {},
   fileOrder: [],
   selectedFileId: null,
+  selectedFileIds: [],
   activeTab: 'summary',
   zoomMode: 'fit',
 
   profiles: [],
   selectedProfileId: null,
+  selectedProfileIds: [],
   compatAll: {},
   compat: {},
 
   exportSettings: defaultExportSettings,
   planSummary: null,
+  batchPlanResult: null,
   appSettings: null,
 
   previews: {},
@@ -138,11 +148,15 @@ export const useStore = create<StoreState>((set) => ({
       fileMap[f.id] = f;
       order.push(f.id);
     }
-    set((state) => ({
-      files: fileMap,
-      fileOrder: order,
-      selectedFileId: state.selectedFileId && fileMap[state.selectedFileId] ? state.selectedFileId : order[0] ?? null,
-    }));
+    set((state) => {
+      const selected = state.selectedFileId && fileMap[state.selectedFileId] ? state.selectedFileId : order[0] ?? null;
+      return {
+        files: fileMap,
+        fileOrder: order,
+        selectedFileId: selected,
+        selectedFileIds: selected ? [selected] : [],
+      };
+    });
   },
 
   upsertFile: (file) =>
@@ -150,10 +164,12 @@ export const useStore = create<StoreState>((set) => ({
       const exists = !!state.files[file.id];
       const newOrder = exists ? state.fileOrder : [...state.fileOrder, file.id];
       const newSelected = state.selectedFileId ?? file.id;
+      const newSelectedIds = state.selectedFileIds.length > 0 ? state.selectedFileIds : [newSelected];
       return {
         files: { ...state.files, [file.id]: file },
         fileOrder: newOrder,
         selectedFileId: newSelected,
+        selectedFileIds: newSelectedIds,
       };
     }),
 
@@ -165,14 +181,55 @@ export const useStore = create<StoreState>((set) => ({
       if (newSelected === id) {
         newSelected = newOrder[0] ?? null;
       }
+      const newSelectedIds = state.selectedFileIds.filter((fId) => fId !== id);
       return {
         files: remaining,
         fileOrder: newOrder,
         selectedFileId: newSelected,
+        selectedFileIds: newSelectedIds.length > 0 ? newSelectedIds : (newSelected ? [newSelected] : []),
       };
     }),
 
-  selectFile: (selectedFileId) => set({ selectedFileId }),
+  selectFile: (selectedFileId) =>
+    set({
+      selectedFileId,
+      selectedFileIds: selectedFileId ? [selectedFileId] : [],
+    }),
+
+  toggleSelectFile: (id, isCtrl, isShift) =>
+    set((state) => {
+      if (isShift && state.selectedFileId) {
+        const idxA = state.fileOrder.indexOf(state.selectedFileId);
+        const idxB = state.fileOrder.indexOf(id);
+        if (idxA !== -1 && idxB !== -1) {
+          const start = Math.min(idxA, idxB);
+          const end = Math.max(idxA, idxB);
+          const range = state.fileOrder.slice(start, end + 1);
+          return {
+            selectedFileIds: Array.from(new Set([...state.selectedFileIds, ...range])),
+            selectedFileId: id,
+          };
+        }
+      }
+      if (isCtrl) {
+        const already = state.selectedFileIds.includes(id);
+        let next: string[];
+        if (already) {
+          next = state.selectedFileIds.filter((x) => x !== id);
+        } else {
+          next = [...state.selectedFileIds, id];
+        }
+        return {
+          selectedFileIds: next,
+          selectedFileId: next[0] ?? null,
+        };
+      }
+      return {
+        selectedFileIds: [id],
+        selectedFileId: id,
+      };
+    }),
+
   setActiveTab: (activeTab) => set({ activeTab }),
   setZoomMode: (zoomMode) => set({ zoomMode }),
 
@@ -183,6 +240,7 @@ export const useStore = create<StoreState>((set) => ({
       return {
         profiles,
         selectedProfileId: defaultId,
+        selectedProfileIds: defaultId ? [defaultId] : [],
         exportSettings: {
           ...state.exportSettings,
           profile_id: state.exportSettings.profile_id || (defaultId ?? ''),
@@ -193,11 +251,41 @@ export const useStore = create<StoreState>((set) => ({
   setSelectedProfileId: (selectedProfileId) =>
     set((state) => ({
       selectedProfileId,
+      selectedProfileIds: selectedProfileId ? [selectedProfileId] : [],
       exportSettings: {
         ...state.exportSettings,
         profile_id: selectedProfileId ?? state.exportSettings.profile_id,
       },
     })),
+
+  toggleSelectProfile: (id, isShift) =>
+    set((state) => {
+      if (isShift) {
+        const already = state.selectedProfileIds.includes(id);
+        let next = already
+          ? state.selectedProfileIds.filter((x) => x !== id)
+          : [...state.selectedProfileIds, id];
+        if (next.length === 0) {
+          next = [id];
+        }
+        return {
+          selectedProfileIds: next,
+          selectedProfileId: next[0] ?? id,
+          exportSettings: {
+            ...state.exportSettings,
+            profile_id: next[0] ?? id,
+          },
+        };
+      }
+      return {
+        selectedProfileIds: [id],
+        selectedProfileId: id,
+        exportSettings: {
+          ...state.exportSettings,
+          profile_id: id,
+        },
+      };
+    }),
 
   setCompatAll: (fileId, summaries) =>
     set((state) => ({
@@ -215,6 +303,7 @@ export const useStore = create<StoreState>((set) => ({
     })),
 
   setPlanSummary: (planSummary) => set({ planSummary }),
+  setBatchPlanResult: (batchPlanResult) => set({ batchPlanResult }),
 
   setAppSettings: (appSettings) =>
     set((state) => ({

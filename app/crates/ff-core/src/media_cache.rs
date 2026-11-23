@@ -169,3 +169,35 @@ pub async fn generate_thumb_and_poster(
 
     (thumb_path_str, poster_path_str)
 }
+
+/// Recursively compute the total size in bytes of all files in a directory.
+pub fn compute_directory_size(dir: &Path) -> u64 {
+    let mut total = 0u64;
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_file() {
+                total += entry.metadata().map(|m| m.len()).unwrap_or(0);
+            } else if path.is_dir() {
+                total += compute_directory_size(&path);
+            }
+        }
+    }
+    total
+}
+
+/// Clear cache files (previews, samples, thumbs, posters, jobs) inside cache_dir.
+/// Asserts all deleted paths stay strictly inside cache_dir. Returns total bytes freed.
+pub fn clear_cache_dir(cache_dir: &Path) -> Result<u64, crate::error::AppError> {
+    let initial_size = compute_directory_size(cache_dir);
+    let subdirs = ["thumbs", "posters", "samples", "previews", "jobs"];
+    for sub in subdirs {
+        let sub_path = cache_dir.join(sub);
+        if sub_path.starts_with(cache_dir) && sub_path.is_dir() {
+            let _ = std::fs::remove_dir_all(&sub_path);
+            let _ = std::fs::create_dir_all(&sub_path);
+        }
+    }
+    let remaining_size = compute_directory_size(cache_dir);
+    Ok(initial_size.saturating_sub(remaining_size))
+}

@@ -10,9 +10,12 @@ interface DestinationListProps {
 export const DestinationList: FC<DestinationListProps> = ({ fileId }) => {
   const profiles = useStore((s) => s.profiles);
   const selectedProfileId = useStore((s) => s.selectedProfileId);
-  const setSelectedProfileId = useStore((s) => s.setSelectedProfileId);
+  const selectedProfileIds = useStore((s) => s.selectedProfileIds);
+  const toggleSelectProfile = useStore((s) => s.toggleSelectProfile);
   const setScreen = useStore((s) => s.setScreen);
   const compatAll = useStore((s) => s.compatAll);
+
+  const isMultiProfile = selectedProfileIds.length > 1;
 
   // Pinned & enabled profiles, max 5
   const pinnedProfiles = profiles
@@ -81,36 +84,53 @@ export const DestinationList: FC<DestinationListProps> = ({ fileId }) => {
         </button>
       </div>
 
-      {/* Radio list */}
-      <div role="radiogroup" className="flex flex-col gap-[2px]">
+      {/* Radio or multi-variant list */}
+      <div role={isMultiProfile ? 'group' : 'radiogroup'} className="flex flex-col gap-[2px]">
         {pinnedProfiles.map((p) => {
-          const isSelected = selectedProfileId === p.id;
+          const isSelected = isMultiProfile
+            ? selectedProfileIds.includes(p.id)
+            : selectedProfileId === p.id;
           return (
             <div
               key={p.id}
-              role="radio"
+              role={isMultiProfile ? 'checkbox' : 'radio'}
               aria-checked={isSelected}
               tabIndex={0}
-              onClick={() => setSelectedProfileId(p.id)}
+              onClick={(e) => toggleSelectProfile(p.id, e.shiftKey)}
               onKeyDown={(e) => {
                 if (e.key === ' ' || e.key === 'Enter') {
                   e.preventDefault();
-                  setSelectedProfileId(p.id);
+                  toggleSelectProfile(p.id, e.shiftKey);
                 }
               }}
               className={`flex items-center justify-between gap-[12px] p-[10px_12px] rounded-[10px] border cursor-pointer select-none transition-colors ${
                 isSelected
-                  ? 'bg-[#1C1F24] border-[#3A3F47] text-text'
+                  ? 'bg-raised-2 border-line text-text'
                   : 'bg-transparent border-transparent hover:bg-raised text-text-muted hover:text-text'
               }`}
             >
-              <div className="flex flex-col min-w-0">
-                <span className="text-[13px] font-medium text-text truncate">
-                  {p.name}
-                </span>
-                <span className="text-[12px] text-text-muted truncate mt-0.5">
-                  {p.context_label}
-                </span>
+              <div className="flex items-center gap-2.5 min-w-0">
+                {isMultiProfile && (
+                  <div
+                    className={`w-3.5 h-3.5 rounded-[3px] border flex items-center justify-center shrink-0 transition-colors ${
+                      isSelected ? 'bg-ivory border-ivory text-[#121212]' : 'border-line bg-transparent'
+                    }`}
+                  >
+                    {isSelected && (
+                      <svg className="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}>
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                      </svg>
+                    )}
+                  </div>
+                )}
+                <div className="flex flex-col min-w-0">
+                  <span className="text-[13px] font-medium text-text truncate">
+                    {p.name}
+                  </span>
+                  <span className="text-[12px] text-text-muted truncate mt-0.5">
+                    {p.context_label}
+                  </span>
+                </div>
               </div>
               <div className="shrink-0">
                 {renderStatus(p)}

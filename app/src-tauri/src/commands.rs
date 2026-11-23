@@ -354,6 +354,91 @@ pub async fn enqueue_export(
 }
 
 #[tauri::command]
+pub async fn build_batch_plan(
+    state: tauri::State<'_, AppState>,
+    file_ids: Vec<String>,
+    profile_ids: Vec<String>,
+    settings: ff_core::types::ExportSettings,
+) -> Result<ff_core::plan::BatchPlanResult, AppError> {
+    let mut files = Vec::new();
+    for fid in file_ids {
+        if let Some(f) = state.files.get_file(&fid).await {
+            files.push(f);
+        }
+    }
+
+    let reg = state.profiles.read().await;
+    let mut profiles = Vec::new();
+    for pid in profile_ids {
+        if let Some(p) = reg.get_profile(&pid) {
+            profiles.push(p.clone());
+        }
+    }
+
+    let tools = {
+        let lock = state.tools.read().await;
+        lock.clone().unwrap_or_else(|| ff_core::types::ToolsStatus {
+            ffmpeg: None,
+            ffprobe: None,
+            encoders: Vec::new(),
+            filters: Vec::new(),
+            ok: true,
+            problem: None,
+        })
+    };
+
+    let reserved = std::collections::HashSet::new();
+    let ctx = ff_core::plan::PlanCtx {
+        reserved_paths: &reserved,
+        preview_hash: None,
+        temp_jobs_dir: None,
+    };
+
+    let profile_refs: Vec<&ff_core::profiles::ProfileFile> = profiles.iter().collect();
+    Ok(ff_core::plan::batch_plan(
+        &files,
+        &profile_refs,
+        &settings,
+        &tools,
+        &ctx,
+    ))
+}
+
+#[tauri::command]
+pub async fn enqueue_batch_export(
+    state: tauri::State<'_, AppState>,
+    file_ids: Vec<String>,
+    profile_ids: Vec<String>,
+    settings: ff_core::types::ExportSettings,
+) -> Result<Vec<ff_core::types::Job>, AppError> {
+    let mut jobs = Vec::new();
+    let reg = state.profiles.read().await;
+    let preview_hashes = state.preview_hashes.read().await;
+
+    for file_id in file_ids {
+        let file = match state.files.get_file(&file_id).await {
+            Some(f) => f,
+            None => continue,
+        };
+        let prev_hash = preview_hashes.get(&file_id).cloned();
+
+        for profile_id in &profile_ids {
+            let mut s = settings.clone();
+            s.profile_id = profile_id.clone();
+            if let Ok(j) = state
+                .jobs
+                .enqueue_with_preview(&file, &reg, s, prev_hash.as_deref())
+                .await
+            {
+                jobs.push(j);
+            }
+        }
+    }
+
+    Ok(jobs)
+}
+
+#[tauri::command]
 pub async fn list_jobs(
     state: tauri::State<'_, AppState>,
 ) -> Result<Vec<ff_core::types::Job>, AppError> {
@@ -570,6 +655,11 @@ pub async fn save_settings(
     let mut guard = state.settings.write().await;
     *guard = settings.clone();
 
+    // Update job manager concurrency
+    state
+        .jobs
+        .set_max_concurrent(settings.max_concurrent_jobs as usize);
+
     // Persist to config_dir/settings.json
     let settings_file = state.paths.config_dir.join("settings.json");
     if let Ok(json) = serde_json::to_string_pretty(&settings) {
@@ -577,6 +667,24 @@ pub async fn save_settings(
     }
 
     Ok(settings)
+}
+
+#[tauri::command]
+pub async fn cache_size(state: tauri::State<'_, AppState>) -> Result<u64, AppError> {
+    let cache_dir = state.paths.cache_dir.clone();
+    tokio::task::spawn_blocking(move || {
+        Ok(ff_core::media_cache::compute_directory_size(&cache_dir))
+    })
+    .await
+    .map_err(|e| AppError::new(ErrorCode::Internal, e.to_string(), None))?
+}
+
+#[tauri::command]
+pub async fn clear_cache(state: tauri::State<'_, AppState>) -> Result<u64, AppError> {
+    let cache_dir = state.paths.cache_dir.clone();
+    tokio::task::spawn_blocking(move || ff_core::media_cache::clear_cache_dir(&cache_dir))
+        .await
+        .map_err(|e| AppError::new(ErrorCode::Internal, e.to_string(), None))?
 }
 
 #[derive(Serialize, Clone)]

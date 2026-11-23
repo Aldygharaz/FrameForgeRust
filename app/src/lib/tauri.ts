@@ -7,6 +7,7 @@ import type { CompatReport } from '../types/CompatReport';
 import type { ProfileDetail } from '../types/ProfileDetail';
 import type { ExportSettings } from '../types/ExportSettings';
 import type { PlanSummary } from '../types/PlanSummary';
+import type { BatchPlanResult } from '../types/BatchPlanResult';
 import type { Job } from '../types/Job';
 import type { AppSettings } from '../types/AppSettings';
 import type { EncoderInfo } from '../types/EncoderInfo';
@@ -50,8 +51,12 @@ export const api = {
 
   buildPlan: (fileId: string, settings: ExportSettings) =>
     invoke<PlanSummary>('build_plan', { fileId, settings }),
+  buildBatchPlan: (fileIds: string[], profileIds: string[], settings: ExportSettings) =>
+    invoke<BatchPlanResult>('build_batch_plan', { fileIds, profileIds, settings }),
   enqueueExport: (fileId: string, settings: ExportSettings) =>
     invoke<Job>('enqueue_export', { fileId, settings }),
+  enqueueBatchExport: (fileIds: string[], profileIds: string[], settings: ExportSettings) =>
+    invoke<Job[]>('enqueue_batch_export', { fileIds, profileIds, settings }),
   listJobs: () => invoke<Job[]>('list_jobs'),
   cancelJob: (jobId: string) => invoke<void>('cancel_job', { jobId }),
   retryJob: (jobId: string) => invoke<Job>('retry_job', { jobId }),
@@ -70,4 +75,6 @@ export const api = {
     invoke<void>('render_preview', { fileId, settings, withClip }),
   getFullResSample: (fileId: string, index: number) =>
     invoke<string>('get_full_res_sample', { fileId, index }),
+  cacheSize: () => invoke<number>('cache_size'),
+  clearCache: () => invoke<number>('clear_cache'),
 };

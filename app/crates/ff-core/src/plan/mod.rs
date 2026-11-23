@@ -7,12 +7,31 @@ pub mod hash;
 pub mod naming;
 pub mod target;
 
+use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use ts_rs::TS;
 
 use crate::error::{AppError, ErrorCode};
 use crate::profiles::ProfileFile;
-use crate::types::{FileEntry, Fit, PlanSummary, ToolsStatus, VideoCodecChoice};
+use crate::types::{FileEntry, Fit, PlanMode, PlanSummary, ToolsStatus, VideoCodecChoice};
+
+#[derive(Serialize, Deserialize, TS, Debug, Clone, PartialEq)]
+#[ts(export)]
+pub struct BatchPlanResult {
+    pub plans: Vec<PlanSummary>,
+    pub skipped: Vec<BatchSkippedFile>,
+    pub remux_count: u32,
+    pub encode_count: u32,
+}
+
+#[derive(Serialize, Deserialize, TS, Debug, Clone, PartialEq)]
+#[ts(export)]
+pub struct BatchSkippedFile {
+    pub file_id: String,
+    pub file_name: String,
+    pub reason: String,
+}
 
 pub struct Expected {
     pub target_width: u32,
@@ -36,6 +55,50 @@ pub struct PlanCtx<'a> {
     pub reserved_paths: &'a HashSet<PathBuf>,
     pub preview_hash: Option<&'a str>,
     pub temp_jobs_dir: Option<&'a Path>,
+}
+
+pub fn batch_plan(
+    files: &[FileEntry],
+    profiles: &[&ProfileFile],
+    settings: &crate::types::ExportSettings,
+    tools: &ToolsStatus,
+    ctx: &PlanCtx,
+) -> BatchPlanResult {
+    let mut plans = Vec::new();
+    let mut skipped = Vec::new();
+    let mut remux_count = 0u32;
+    let mut encode_count = 0u32;
+
+    for file in files {
+        for profile in profiles {
+            let mut file_settings = settings.clone();
+            file_settings.profile_id = profile.id.clone();
+
+            match build_plan(file, profile, &file_settings, tools, ctx) {
+                Ok(built) => {
+                    match built.summary.mode {
+                        PlanMode::Remux => remux_count += 1,
+                        _ => encode_count += 1,
+                    }
+                    plans.push(built.summary);
+                }
+                Err(e) => {
+                    skipped.push(BatchSkippedFile {
+                        file_id: file.id.clone(),
+                        file_name: file.name.clone(),
+                        reason: e.message,
+                    });
+                }
+            }
+        }
+    }
+
+    BatchPlanResult {
+        plans,
+        skipped,
+        remux_count,
+        encode_count,
+    }
 }
 
 pub fn build_plan(
@@ -222,7 +285,45 @@ pub fn build_plan(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::profiles::ProfileRegistry;
     use crate::types::*;
+
+    fn dummy_media() -> MediaInfo {
+        let mut media = MediaInfo::default();
+        let video = VideoInfo {
+            codec: "h264".into(),
+            codec_label: "H.264".into(),
+            profile: Some("High".into()),
+            level: None,
+            width: 1920,
+            height: 1080,
+            display_width: 1920,
+            display_height: 1080,
+            orientation: Orientation::Horizontal,
+            sar: Some(Rational { num: 1, den: 1 }),
+            dar_label: None,
+            pix_fmt: Some("yuv420p".into()),
+            bit_depth: Some(8),
+            bit_depth_inferred: false,
+            fps_nominal: None,
+            fps_avg: None,
+            is_vfr: Some(false),
+            bitrate: None,
+            bitrate_estimated: false,
+            scan: Scan::Progressive,
+            color_range: None,
+            color_primaries: None,
+            color_transfer: None,
+            color_space: None,
+            dynamic_range: DynamicRange::Sdr,
+            rotation: 0,
+        };
+        media.container = Some("mp4".into());
+        media.video = Some(video);
+        media.size_bytes = 1_000_000;
+        media.duration_s = Some(10.0);
+        media
+    }
 
     #[test]
     fn settings_hash_preview_match() {
@@ -338,5 +439,257 @@ mod tests {
         };
         let plan_matched = build_plan(&file, profile, &settings, &tools, &ctx_matching).unwrap();
         assert!(!plan_matched.summary.needs_preview);
+    }
+
+    #[test]
+    fn batch_plan_mixed() {
+        let registry = ProfileRegistry::new();
+        let profile = registry.get_profile("youtube-standard").unwrap();
+        let tools = ToolsStatus {
+            ffmpeg: None,
+            ffprobe: None,
+            encoders: Vec::new(),
+            filters: Vec::new(),
+            ok: true,
+            problem: None,
+        };
+
+        // File 1 & 2: 1920x1080 16:9 H.264 mp4 (remux for youtube-standard)
+        let mut m_match = dummy_media();
+        m_match.faststart = Some(true);
+        let f1 = FileEntry {
+            id: "f1".into(),
+            path: "C:\\videos\\f1.mp4".into(),
+            name: "f1.mp4".into(),
+            stem: "f1".into(),
+            size_bytes: 10_000_000,
+            state: crate::types::FileState::Ready,
+            thumb_path: None,
+            poster_path: None,
+            media: Some(m_match.clone()),
+            quality: None,
+            error: None,
+        };
+        let f2 = FileEntry {
+            id: "f2".into(),
+            path: "C:\\videos\\f2.mp4".into(),
+            name: "f2.mp4".into(),
+            stem: "f2".into(),
+            size_bytes: 15_000_000,
+            state: crate::types::FileState::Ready,
+            thumb_path: None,
+            poster_path: None,
+            media: Some(m_match),
+            quality: None,
+            error: None,
+        };
+
+        // File 3 & 4: 1080x1920 9:16 vertical (needs encode with canvas padding to 1920x1080)
+        let mut m_diff = dummy_media();
+        if let Some(v) = m_diff.video.as_mut() {
+            v.width = 1080;
+            v.height = 1920;
+            v.display_width = 1080;
+            v.display_height = 1920;
+            v.dar_label = Some("9:16".into());
+            v.orientation = crate::types::Orientation::Vertical;
+        }
+        let f3 = FileEntry {
+            id: "f3".into(),
+            path: "C:\\videos\\f3.mp4".into(),
+            name: "f3.mp4".into(),
+            stem: "f3".into(),
+            size_bytes: 12_000_000,
+            state: crate::types::FileState::Ready,
+            thumb_path: None,
+            poster_path: None,
+            media: Some(m_diff.clone()),
+            quality: None,
+            error: None,
+        };
+        let f4 = FileEntry {
+            id: "f4".into(),
+            path: "C:\\videos\\f4.mp4".into(),
+            name: "f4.mp4".into(),
+            stem: "f4".into(),
+            size_bytes: 14_000_000,
+            state: crate::types::FileState::Ready,
+            thumb_path: None,
+            poster_path: None,
+            media: Some(m_diff),
+            quality: None,
+            error: None,
+        };
+
+        let settings = ExportSettings {
+            profile_id: "youtube-standard".into(),
+            action: Action::Optimize,
+            canvas: Canvas::Ratio16x9,
+            fit: Fit::Fit,
+            enhance: None,
+            quality: QualityMode::Balanced,
+            video_codec: VideoCodecChoice::H264,
+            force_cfr: false,
+            deinterlace: None,
+            audio: AudioChoice::Auto,
+            output_dir: std::env::temp_dir().to_string_lossy().to_string(),
+            encoder: EncoderChoice::Auto,
+        };
+
+        let reserved = HashSet::new();
+        let ctx = PlanCtx {
+            reserved_paths: &reserved,
+            preview_hash: None,
+            temp_jobs_dir: None,
+        };
+
+        let res = batch_plan(&[f1, f2, f3, f4], &[profile], &settings, &tools, &ctx);
+        assert_eq!(res.plans.len(), 4);
+        assert_eq!(res.remux_count, 2);
+        assert_eq!(res.encode_count, 2);
+        assert!(res.skipped.is_empty());
+    }
+
+    #[test]
+    fn batch_one_corrupt_continues() {
+        let registry = ProfileRegistry::new();
+        let profile = registry.get_profile("youtube-standard").unwrap();
+        let tools = ToolsStatus {
+            ffmpeg: None,
+            ffprobe: None,
+            encoders: Vec::new(),
+            filters: Vec::new(),
+            ok: true,
+            problem: None,
+        };
+
+        let f_valid = FileEntry {
+            id: "valid".into(),
+            path: "C:\\videos\\valid.mp4".into(),
+            name: "valid.mp4".into(),
+            stem: "valid".into(),
+            size_bytes: 10_000_000,
+            state: crate::types::FileState::Ready,
+            thumb_path: None,
+            poster_path: None,
+            media: Some(dummy_media()),
+            quality: None,
+            error: None,
+        };
+
+        let f_corrupt = FileEntry {
+            id: "corrupt".into(),
+            path: "C:\\videos\\corrupt.mp4".into(),
+            name: "corrupt.mp4".into(),
+            stem: "corrupt".into(),
+            size_bytes: 100,
+            state: crate::types::FileState::Error,
+            thumb_path: None,
+            poster_path: None,
+            media: None, // No media info -> corrupt
+            quality: None,
+            error: None,
+        };
+
+        let settings = ExportSettings {
+            profile_id: "youtube-standard".into(),
+            action: Action::Optimize,
+            canvas: Canvas::Ratio16x9,
+            fit: Fit::Fit,
+            enhance: None,
+            quality: QualityMode::Balanced,
+            video_codec: VideoCodecChoice::H264,
+            force_cfr: false,
+            deinterlace: None,
+            audio: AudioChoice::Auto,
+            output_dir: std::env::temp_dir().to_string_lossy().to_string(),
+            encoder: EncoderChoice::Auto,
+        };
+
+        let reserved = HashSet::new();
+        let ctx = PlanCtx {
+            reserved_paths: &reserved,
+            preview_hash: None,
+            temp_jobs_dir: None,
+        };
+
+        let res = batch_plan(&[f_valid, f_corrupt], &[profile], &settings, &tools, &ctx);
+        assert_eq!(res.plans.len(), 1);
+        assert_eq!(res.skipped.len(), 1);
+        assert_eq!(res.skipped[0].file_id, "corrupt");
+    }
+
+    #[test]
+    #[ignore = "10 files x 2 profiles batch test"]
+    fn batch_one_corrupt_continues_10x2() {
+        let registry = ProfileRegistry::new();
+        let prof1 = registry.get_profile("youtube-standard").unwrap();
+        let prof2 = registry.get_profile("tiktok-vertical").unwrap();
+        let tools = ToolsStatus {
+            ffmpeg: None,
+            ffprobe: None,
+            encoders: Vec::new(),
+            filters: Vec::new(),
+            ok: true,
+            problem: None,
+        };
+
+        let mut files = Vec::new();
+        for i in 0..9 {
+            files.push(FileEntry {
+                id: format!("valid_{i}"),
+                path: format!("C:\\videos\\valid_{i}.mp4"),
+                name: format!("valid_{i}.mp4"),
+                stem: format!("valid_{i}"),
+                size_bytes: 10_000_000 + i * 1_000_000,
+                state: crate::types::FileState::Ready,
+                thumb_path: None,
+                poster_path: None,
+                media: Some(dummy_media()),
+                quality: None,
+                error: None,
+            });
+        }
+        // 10th file is corrupt
+        files.push(FileEntry {
+            id: "corrupt_10".into(),
+            path: "C:\\videos\\corrupt_10.mp4".into(),
+            name: "corrupt_10.mp4".into(),
+            stem: "corrupt_10".into(),
+            size_bytes: 100,
+            state: crate::types::FileState::Error,
+            thumb_path: None,
+            poster_path: None,
+            media: None,
+            quality: None,
+            error: None,
+        });
+
+        let settings = ExportSettings {
+            profile_id: "youtube-standard".into(),
+            action: Action::Optimize,
+            canvas: Canvas::Ratio16x9,
+            fit: Fit::Fit,
+            enhance: None,
+            quality: QualityMode::Balanced,
+            video_codec: VideoCodecChoice::H264,
+            force_cfr: false,
+            deinterlace: None,
+            audio: AudioChoice::Auto,
+            output_dir: std::env::temp_dir().to_string_lossy().to_string(),
+            encoder: EncoderChoice::Auto,
+        };
+
+        let reserved = HashSet::new();
+        let ctx = PlanCtx {
+            reserved_paths: &reserved,
+            preview_hash: None,
+            temp_jobs_dir: None,
+        };
+
+        let res = batch_plan(&files, &[prof1, prof2], &settings, &tools, &ctx);
+        // 9 valid files * 2 profiles = 18 plans; 1 corrupt file * 2 profiles = 2 skipped items
+        assert_eq!(res.plans.len(), 18);
+        assert_eq!(res.skipped.len(), 2);
     }
 }

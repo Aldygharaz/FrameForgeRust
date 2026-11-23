@@ -9,7 +9,8 @@ export function FilesColumn() {
   const files = useStore((s) => s.files);
   const fileOrder = useStore((s) => s.fileOrder);
   const selectedFileId = useStore((s) => s.selectedFileId);
-  const selectFile = useStore((s) => s.selectFile);
+  const selectedFileIds = useStore((s) => s.selectedFileIds);
+  const toggleSelectFile = useStore((s) => s.toggleSelectFile);
   const tools = useStore((s) => s.tools);
   const setScreen = useStore((s) => s.setScreen);
 
@@ -43,8 +44,8 @@ export function FilesColumn() {
             <FileRow
               key={id}
               file={file}
-              isSelected={selectedFileId === id}
-              onSelect={selectFile}
+              isSelected={selectedFileIds.includes(id) || (selectedFileIds.length === 0 && selectedFileId === id)}
+              onSelect={toggleSelectFile}
             />
           );
         })}

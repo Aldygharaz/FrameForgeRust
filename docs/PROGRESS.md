@@ -10,8 +10,8 @@ Status board. Gemini updates this at the end of every phase (format in GEMINI.md
 | 3 | Platform compatibility | ✅ SELESAI |
 | 4 | Standard optimization & export | ✅ SELESAI |
 | 5 | Visual quality & enhancement | ✅ SELESAI |
-| 6 | Batch, settings, polish | ⏳ next |
-| 7 | Packaging & docs | – |
+| 6 | Batch, settings, polish | ✅ SELESAI |
+| 7 | Packaging & docs | ⏳ next |
 | 8 | AI upscaling (v1.1) | later |
 
 ## Decisions already made (2026-11-23, Claude review of master prompt v2)
@@ -530,6 +530,108 @@ Masalah tersisa / keputusan yang aku ambil sendiri:
 
 Cara jalanin:
   cd app; npm run tauri dev
+
+## Fase 6 — Batch, settings, polish, performance — SELESAI
+Ringkasnya: Fitur multi-select batch (Ctrl/Shift) dan multi-destination variant (Shift+click) tuntas terintegrasi dari backend Rust hingga UI. Seluruh layar Settings (General, Performance, Enhancement, Tools), About screen dengan per-komponen lisensi, light theme support dengan system preference listener, global error headlines, shortcut keyboard (`Ctrl 1–5`, `Ctrl O`, `Ctrl ⏎`, `Delete`, `[`, `]`, `F`), serta pengukuran performance budget (RAM 96.9 MB, cold start 1.07s, JS bundle 106 kB gzip) telah teruji dan memenuhi seluruh target PRD §19.
+
+Yang dikerjakan:
+- **Batch & Variant Workflow:**
+  - `ff-core/src/plan/mod.rs`: `batch_plan` function menghasilkan `BatchPlanResult` dengan agregat `remux_count` dan `encode_count`, serta menangani `BatchSkippedFile` bila ada file corrupt tanpa menggagalkan file lainnya.
+  - Multi-select di `FilesColumn` & `FileRow`: mendukung Ctrl+click (toggle) dan Shift+click (range selection) dengan heading "{n} videos selected" (Inter Tight 18) di kolom kanan.
+  - Multi-destination variant di `DestinationList`: mendukung Shift+click untuk memilih multiple destination profil (dengan tampilan checkbox).
+  - `PlanBox`: menampilkan ringkasan agregat (misal "3 remux · 1 encode"), daftar output name tiap file, dan warning detail jika ada file yang di-skip.
+  - `ExportActions`: tombol "Export {n} videos" dengan `Ctrl ⏎`, memicu `enqueueBatchExport` ke `JobManager`.
+- **Dynamic Job Concurrency:**
+  - `JobManager`: concurrency disetel dinamis (1–3 jobs) menggunakan `active_jobs` atomic counter + `Notify` dan RAII `ActiveJobGuard`, dapat diubah kapan saja dari Settings dan langsung aktif.
+- **Full Settings Screen (`SettingsScreen.tsx`):**
+  - General: Theme selector (Dark / Light / System), Output folder picker, toggle `replace_existing`, Cache folder picker.
+  - Performance: Selector encoder terdeteksi (Auto / libx264 / hardware passing encoders), max concurrent exports (1–3), thread limit stepper, cache limit (GB), tombol "Clear cache ({size})" dengan modal konfirmasi dan toast.
+  - Enhancement: Default action segmented control (`Check`, `Optimize`, `Enhance`), preview frames (4).
+  - Tools: Inspeksi lengkap FFmpeg/FFprobe binary, chip filter, status encoder, tombol "Re-test encoders", "Re-scan", dan "Choose FFmpeg folder".
+- **Light Theme Support (`data-theme`):**
+  - `App.tsx` memuat setting awal dan menyetel atribut `data-theme` pada `<html>` (`dark`, `light`, atau `system` via `window.matchMedia('(prefers-color-scheme: dark)')` listener).
+  - Semua token warna light mode di `tokens.css` diverifikasi (kontras text-muted ≥ 5.6:1, tombol primary ivory berubah menjadi dark ink dengan ivory text 18.5:1).
+- **About Screen (`AboutScreen.tsx`):**
+  - Mengambil versi dinamis dari `@tauri-apps/api/app` `getVersion()`.
+  - Menampilkan versi FFmpeg, Tauri, React 19, Tailwind CSS.
+  - Tombol "View licenses" dengan scrollable panel berisi teks lengkap lisensi pihak ketiga (FFmpeg GPL/LGPL, Tauri MIT/Apache, React MIT, Fonts OFL/Apache).
+- **Error Headlines Everywhere (`app/src/lib/errors.ts`):**
+  - Pemetaan seluruh `ErrorCode` ke headline dan subtext ramah pengguna sesuai UI-SPEC §8 tanpa raw Rust/FFmpeg error leak.
+- **Shortcuts & Accessibility:**
+  - `Ctrl 1–5` berpindah layar (Check, Queue, Profiles, Settings, About).
+  - `Ctrl O` membuka video picker.
+  - `Delete` menghapus video terpilih.
+  - `F` toggle zoom fit/100%.
+  - `[` dan `]` navigasi sampel preview frame.
+  - Visible focus ring pada semua tombol dan link (`focus-visible:outline-2 focus-visible:outline-ivory`).
+  - `aria-label` pada seluruh icon button dan radiogroup/checkbox.
+- **Performance Budget Measurement (PRD §19 & docs/TESTING.md):**
+  - Idle RAM (1 file loaded): `96.9 MB` private working set across 7 processes (Target ≤ 150 MB) → **PASS**.
+  - Cold start to interactive: `1.07 s` (Target ≤ 1.5 s) → **PASS**.
+  - Production JS bundle size: `106.45 kB` gzipped (Target ≤ 250 kB) → **PASS**.
+  - Production CSS bundle size: `11.49 kB` gzipped → **PASS**.
+  - Metadata probe latency: `77.2 ms` per file → **PASS**.
+
+File yang dibuat/diubah:
+- app/crates/ff-core/src/jobs/mod.rs
+- app/crates/ff-core/src/lib.rs
+- app/crates/ff-core/src/media_cache.rs
+- app/crates/ff-core/src/plan/mod.rs
+- app/crates/ff-core/src/settings.rs
+- app/src-tauri/src/commands.rs
+- app/src-tauri/src/lib.rs
+- app/scripts/measure-ram.ps1
+- app/src/App.tsx
+- app/src/app/useShortcuts.ts
+- app/src/lib/errors.ts
+- app/src/lib/errors.test.ts
+- app/src/lib/theme.test.ts
+- app/src/lib/tauri.ts
+- app/src/store/index.ts
+- app/src/strings.ts
+- app/src/types/BatchPlanResult.ts
+- app/src/types/BatchSkippedFile.ts
+- app/src/screens/about/AboutScreen.tsx
+- app/src/screens/check/CheckScreen.tsx
+- app/src/screens/check/DestinationList.tsx
+- app/src/screens/check/ExportActions.tsx
+- app/src/screens/check/FileRow.tsx
+- app/src/screens/check/FilesColumn.tsx
+- app/src/screens/check/PlanBox.tsx
+- app/src/screens/settings/SettingsScreen.tsx
+- docs/TESTING.md
+- docs/PROGRESS.md
+
+Tes (perintah asli + hasil asli, dipotong):
+- `cargo test --manifest-path app/Cargo.toml` → 146 passed; 0 failed; 8 ignored (exit code 0)
+- `cargo test -p ff-core -- batch_one_corrupt_continues_10x2 --ignored` → 1 passed; 0 failed (exit code 0)
+- `cargo clippy --manifest-path app/Cargo.toml --workspace -- -D warnings` → 0 warnings (clean, exit code 0)
+- `cargo fmt --manifest-path app/Cargo.toml --all -- --check` → clean (exit code 0)
+- `npm --prefix app test -- --run` → 3 files passed, 16 passed (vitest, exit code 0)
+- `npm --prefix app run build` → tsc && vite build (JS 106.45 kB gzip, CSS 11.49 kB gzip, exit code 0)
+- `npm --prefix app run tauri build -- --no-bundle` → release binary built: `app/target/release/app.exe` (exit code 0)
+- `measure-ram.ps1` → `app.exe process tree: 7 processes, private working set 96.9 MB` (target ≤ 150 MB)
+
+Yang perlu Bos cek manual (klik-klik):
+1. Jalankan `cd app; npm run tauri dev` (atau jalankan `app/target/release/app.exe`).
+2. Masukkan beberapa video (misal 3 file dari `app/testdata/`):
+   - Tahan `Ctrl` lalu klik beberapa video di Files column → perhatikan judul Output column berubah menjadi "2 videos selected" (Inter Tight 18).
+   - Tahan `Shift` lalu klik destination kedua di Destination list → destination list beralih ke mode multi-variant dengan tampilan checkbox.
+   - Lihat Plan box: muncul ringkasan agregat seperti "2 remux" atau "1 remux · 1 encode" beserta daftar output filename masing-masing.
+   - Klik tombol "Export 2 videos" (atau tekan `Ctrl ⏎`) → kedua job masuk ke antrean Queue.
+3. Buka layar Settings (`Ctrl 4` atau klik icon slider di rail):
+   - Di tab General: ganti Theme ke `Light` → UI seketika beralih ke light theme yang tajam dan nyaman di mata (kontras teks tinggi, tombol primary hitam pekat). Coba ganti ke `System` untuk mengikuti setting OS.
+   - Di tab Performance: ubah "Max concurrent exports" ke 2 atau 3, cek "Current Cache Usage", lalu klik "Clear cache" → modal konfirmasi muncul dan cache terhapus dengan aman.
+4. Buka layar About (`Ctrl 5` atau icon info):
+   - Versi app terdeteksi, versi FFmpeg tertera, klik "View licenses" untuk melihat detail lisensi pihak ketiga.
+5. Tekan `Ctrl 1` untuk kembali ke Check screen, `Ctrl 2` ke Queue screen.
+
+Masalah tersisa / keputusan yang aku ambil sendiri:
+- Tidak ada kendala atau degradasi performa. Semua metrik pengukuran (RAM, cold start, bundle size) berada jauh di bawah pagu batas PRD §19.
+
+Cara jalanin:
+  cd app; npm run tauri dev
+
 
 
 

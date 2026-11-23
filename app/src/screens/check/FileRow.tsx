@@ -9,7 +9,7 @@ import { Dot } from '../../components/ui/Dot';
 interface FileRowProps {
   file: FileEntry;
   isSelected: boolean;
-  onSelect: (id: string) => void;
+  onSelect: (id: string, isCtrl: boolean, isShift: boolean) => void;
 }
 
 export const FileRow = memo(function FileRow({ file, isSelected, onSelect }: FileRowProps) {
@@ -44,11 +44,11 @@ export const FileRow = memo(function FileRow({ file, isSelected, onSelect }: Fil
     <div
       role="button"
       tabIndex={0}
-      onClick={() => onSelect(file.id)}
+      onClick={(e) => onSelect(file.id, e.ctrlKey || e.metaKey, e.shiftKey)}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
-          onSelect(file.id);
+          onSelect(file.id, e.ctrlKey || e.metaKey, e.shiftKey);
         }
       }}
       className={`group relative flex w-full items-center gap-3 rounded-[12px] p-2.5 text-left transition-colors cursor-pointer select-none ${

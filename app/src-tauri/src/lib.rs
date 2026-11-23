@@ -34,7 +34,9 @@ pub fn run() {
             commands::set_profile_flags,
             commands::reset_profiles,
             commands::build_plan,
+            commands::build_batch_plan,
             commands::enqueue_export,
+            commands::enqueue_batch_export,
             commands::list_jobs,
             commands::cancel_job,
             commands::retry_job,
@@ -48,6 +50,8 @@ pub fn run() {
             commands::start_quality_scan,
             commands::render_preview,
             commands::get_full_res_sample,
+            commands::cache_size,
+            commands::clear_cache,
         ])
         .run(tauri::generate_context!())
         .expect("error while running FrameForge");

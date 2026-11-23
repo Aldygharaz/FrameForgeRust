@@ -8,7 +8,9 @@ import { Button } from '../../components/ui/Button';
 export const ExportActions: FC = () => {
   const [isExporting, setIsExporting] = useState(false);
   const selectedFileId = useStore((s) => s.selectedFileId);
+  const selectedFileIds = useStore((s) => s.selectedFileIds);
   const selectedProfileId = useStore((s) => s.selectedProfileId);
+  const selectedProfileIds = useStore((s) => s.selectedProfileIds);
   const files = useStore((s) => s.files);
   const exportSettings = useStore((s) => s.exportSettings);
   const setExportSettings = useStore((s) => s.setExportSettings);
@@ -93,22 +95,51 @@ export const ExportActions: FC = () => {
     }
   };
 
+  const isBatch = selectedFileIds.length > 1 || selectedProfileIds.length > 1;
+  const batchCount =
+    (selectedFileIds.length > 0 ? selectedFileIds.length : 1) *
+    (selectedProfileIds.length > 0 ? selectedProfileIds.length : 1);
+
   const handleExport = useCallback(async () => {
     if (!selectedFile || isExporting) return;
     try {
       setIsExporting(true);
-      const job = await api.enqueueExport(selectedFile.id, exportSettings);
-      upsertJob(job);
-      showToast(S.toast.added, {
-        label: S.toast.view,
-        onClick: () => setScreen('queue'),
-      });
+      if (isBatch) {
+        const activeFileIds = selectedFileIds.length > 0 ? selectedFileIds : [selectedFile.id];
+        const activeProfileIds = selectedProfileIds.length > 0 ? selectedProfileIds : (selectedProfileId ? [selectedProfileId] : []);
+        const queuedJobs = await api.enqueueBatchExport(activeFileIds, activeProfileIds, exportSettings);
+        for (const j of queuedJobs) {
+          upsertJob(j);
+        }
+        showToast(`Queued ${queuedJobs.length} export jobs`, {
+          label: S.toast.view,
+          onClick: () => setScreen('queue'),
+        });
+      } else {
+        const job = await api.enqueueExport(selectedFile.id, exportSettings);
+        upsertJob(job);
+        showToast(S.toast.added, {
+          label: S.toast.view,
+          onClick: () => setScreen('queue'),
+        });
+      }
     } catch (err) {
       console.error('Failed to enqueue export:', err);
     } finally {
       setIsExporting(false);
     }
-  }, [selectedFile, isExporting, exportSettings, upsertJob, showToast, setScreen]);
+  }, [
+    selectedFile,
+    isExporting,
+    isBatch,
+    selectedFileIds,
+    selectedProfileIds,
+    selectedProfileId,
+    exportSettings,
+    upsertJob,
+    showToast,
+    setScreen,
+  ]);
 
   // Keyboard shortcut Ctrl + Enter
   useEffect(() => {
@@ -183,7 +214,7 @@ export const ExportActions: FC = () => {
           disabled={!selectedFile || isExporting || needsPreviewFirst}
           className="w-full h-12 rounded-[12px] bg-ivory text-[#121212] text-[14px] font-medium flex items-center justify-center gap-3 transition-colors duration-140 hover:brightness-[1.04] active:brightness-[0.96] disabled:bg-disabled-bg disabled:text-text-faint disabled:cursor-not-allowed select-none cursor-pointer focus-visible:outline-2 focus-visible:outline-ivory focus-visible:outline-offset-2"
         >
-          <span>{S.output.export}</span>
+          <span>{isBatch ? `Export ${batchCount} videos` : S.output.export}</span>
           <span className="font-mono text-[11px] px-1.5 py-0.5 rounded-[5px] bg-[#E2DCD0] text-[#5B574F] font-normal">
             Ctrl ⏎
           </span>

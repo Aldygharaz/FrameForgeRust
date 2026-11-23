@@ -26,6 +26,8 @@ export const CheckScreen: FC<CheckScreenProps> = ({ isDragOver }) => {
   const fileOrder = useStore((s) => s.fileOrder);
   const files = useStore((s) => s.files);
   const selectedFileId = useStore((s) => s.selectedFileId);
+  const selectedFileIds = useStore((s) => s.selectedFileIds);
+  const selectedProfileIds = useStore((s) => s.selectedProfileIds);
   const zoomMode = useStore((s) => s.zoomMode);
   const setZoomMode = useStore((s) => s.setZoomMode);
   const activeTab = useStore((s) => s.activeTab);
@@ -37,6 +39,7 @@ export const CheckScreen: FC<CheckScreenProps> = ({ isDragOver }) => {
 
   const exportSettings = useStore((s) => s.exportSettings);
   const setPlanSummary = useStore((s) => s.setPlanSummary);
+  const setBatchPlanResult = useStore((s) => s.setBatchPlanResult);
   const toast = useStore((s) => s.toast);
   const hideToast = useStore((s) => s.hideToast);
 
@@ -60,7 +63,7 @@ export const CheckScreen: FC<CheckScreenProps> = ({ isDragOver }) => {
       : null;
   const currentReport = cacheKey ? compat[cacheKey] : undefined;
 
-  // Debounced build_plan
+  // Debounced build_plan (single or batch)
   useEffect(() => {
     if (!selectedFile || !selectedProfile) return;
 
@@ -70,18 +73,40 @@ export const CheckScreen: FC<CheckScreenProps> = ({ isDragOver }) => {
     };
 
     const timer = setTimeout(() => {
-      api
-        .buildPlan(selectedFile.id, effectiveSettings)
-        .then((plan) => {
-          setPlanSummary(plan);
-        })
-        .catch((err) => {
-          console.warn('Failed to build plan:', err);
-        });
+      const activeFileIds = selectedFileIds.length > 0 ? selectedFileIds : [selectedFile.id];
+      const activeProfileIds = selectedProfileIds.length > 0 ? selectedProfileIds : [selectedProfile.id];
+
+      if (activeFileIds.length > 1 || activeProfileIds.length > 1) {
+        api
+          .buildBatchPlan(activeFileIds, activeProfileIds, effectiveSettings)
+          .then((res) => {
+            setBatchPlanResult(res);
+          })
+          .catch((err) => {
+            console.warn('Failed to build batch plan:', err);
+          });
+      } else {
+        api
+          .buildPlan(selectedFile.id, effectiveSettings)
+          .then((plan) => {
+            setPlanSummary(plan);
+          })
+          .catch((err) => {
+            console.warn('Failed to build plan:', err);
+          });
+      }
     }, 120);
 
     return () => clearTimeout(timer);
-  }, [selectedFile?.id, selectedProfile?.id, exportSettings, setPlanSummary]);
+  }, [
+    selectedFile?.id,
+    selectedProfile?.id,
+    selectedFileIds,
+    selectedProfileIds,
+    exportSettings,
+    setPlanSummary,
+    setBatchPlanResult,
+  ]);
 
   // Auto-dismiss toast after 4s
   useEffect(() => {
@@ -198,6 +223,11 @@ export const CheckScreen: FC<CheckScreenProps> = ({ isDragOver }) => {
 
       {/* Right: Output Column */}
       <aside className="w-[320px] shrink-0 border-l border-line p-[24px_24px_20px] flex flex-col gap-[22px] overflow-y-auto">
+        {selectedFileIds.length > 1 && (
+          <h2 className="text-[18px] font-semibold tracking-[-0.01em] text-text font-display">
+            {selectedFileIds.length} videos selected
+          </h2>
+        )}
         <DestinationList fileId={selectedFile.id} />
         <ActionSegment />
         {exportSettings.action !== 'check' && (

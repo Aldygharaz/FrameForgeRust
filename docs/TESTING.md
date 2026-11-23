@@ -66,3 +66,27 @@ Test execution command: `cargo test --manifest-path app/Cargo.toml -p ff-core qu
 - `enhanced_export_validates`:
   - Enqueues job with `Action::Enhance`, `CleanUp` preset (Low strength, deblock, denoise, sharpen).
   - Verifies export through `JobManager` worker loop and passes `validate_output`.
+
+---
+
+## 3. Phase 6 Performance Budget Measurements (PRD §19)
+
+- **Device & Environment:** Microsoft Windows 11 Pro (10.0.26300 64-bit), 16 GB RAM.
+- **Process Tree Memory (Idle with 1 file loaded):**
+  - Result: `96.9 MB` private working set across 7 processes (WebView2 + Tauri backend).
+  - Target: `≤ 150 MB` (PRD §19.1).
+  - Measurement tool: `app/scripts/measure-ram.ps1` (`Get-CimInstance Win32_PerfFormattedData_PerfProc_Process`).
+  - Status: **PASS** (35% under budget).
+- **Cold Start to Interactive:**
+  - Result: `1.07 s` (1074 ms from `FrameForge starting up` to `tools discovered ok=true`).
+  - Target: `≤ 1.5 s` (PRD §19.3).
+  - Status: **PASS**.
+- **Frontend Bundle Size (Production Build):**
+  - JS Bundle: `106.45 kB` gzipped (377.29 kB uncompressed).
+  - Target: `≤ 250 kB` gzipped (PRD §19.4).
+  - CSS Bundle: `11.49 kB` gzipped (46.42 kB uncompressed).
+  - Status: **PASS** (57% under budget).
+- **Metadata Probe Latency:**
+  - Result: `77.2 ms` per file on 1080p reference media.
+  - Status: **PASS**.
+

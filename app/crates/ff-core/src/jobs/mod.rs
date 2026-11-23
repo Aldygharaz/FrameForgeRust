@@ -1,10 +1,11 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
 use indexmap::IndexMap;
-use tokio::sync::{mpsc, Mutex, RwLock, Semaphore};
+use tokio::sync::{mpsc, Mutex, Notify, RwLock};
 use tokio_util::sync::CancellationToken;
 
 use crate::error::{AppError, ErrorCode};
@@ -16,12 +17,26 @@ use crate::validate::validate_output;
 
 pub type JobEmitter = Arc<dyn Fn(&Job) + Send + Sync>;
 
+struct ActiveJobGuard {
+    active: Arc<AtomicUsize>,
+    notify: Arc<Notify>,
+}
+
+impl Drop for ActiveJobGuard {
+    fn drop(&mut self) {
+        self.active.fetch_sub(1, Ordering::SeqCst);
+        self.notify.notify_waiters();
+    }
+}
+
 pub struct JobManager {
     pub jobs: Arc<RwLock<IndexMap<String, Job>>>,
     tx: mpsc::Sender<String>,
     rx: Arc<std::sync::Mutex<Option<mpsc::Receiver<String>>>>,
     cancels: Arc<Mutex<HashMap<String, CancellationToken>>>,
-    sem: Arc<Semaphore>,
+    active_jobs: Arc<AtomicUsize>,
+    max_concurrent: Arc<AtomicUsize>,
+    notify: Arc<Notify>,
     emit: JobEmitter,
     ffmpeg_path: PathBuf,
     ffprobe_path: PathBuf,
@@ -39,7 +54,9 @@ impl JobManager {
         let (tx, rx) = mpsc::channel::<String>(256);
         let jobs = Arc::new(RwLock::new(IndexMap::new()));
         let cancels = Arc::new(Mutex::new(HashMap::new()));
-        let sem = Arc::new(Semaphore::new(max_concurrent.max(1)));
+        let active_jobs = Arc::new(AtomicUsize::new(0));
+        let max_concurrent_atomic = Arc::new(AtomicUsize::new(max_concurrent.max(1)));
+        let notify = Arc::new(Notify::new());
         let rx_holder = Arc::new(std::sync::Mutex::new(Some(rx)));
 
         // If a Tokio runtime is already available on the current thread, start worker immediately.
@@ -48,7 +65,9 @@ impl JobManager {
                 if let Some(mut rx_taken) = guard.take() {
                     let jobs_clone = jobs.clone();
                     let cancels_clone = cancels.clone();
-                    let sem_clone = sem.clone();
+                    let active_clone = active_jobs.clone();
+                    let max_clone = max_concurrent_atomic.clone();
+                    let notify_clone = notify.clone();
                     let emit_clone = emit.clone();
                     let ffmpeg_clone = ffmpeg_path.clone();
                     let ffprobe_clone = ffprobe_path.clone();
@@ -57,7 +76,9 @@ impl JobManager {
                     handle.spawn(async move {
                         Self::dispatcher_loop(
                             &mut rx_taken,
-                            sem_clone,
+                            active_clone,
+                            max_clone,
+                            notify_clone,
                             jobs_clone,
                             cancels_clone,
                             ffmpeg_clone,
@@ -76,7 +97,9 @@ impl JobManager {
             tx,
             rx: rx_holder,
             cancels,
-            sem,
+            active_jobs,
+            max_concurrent: max_concurrent_atomic,
+            notify,
             emit,
             ffmpeg_path,
             ffprobe_path,
@@ -84,12 +107,19 @@ impl JobManager {
         }
     }
 
+    pub fn set_max_concurrent(&self, max: usize) {
+        self.max_concurrent.store(max.max(1), Ordering::SeqCst);
+        self.notify.notify_waiters();
+    }
+
     pub fn ensure_worker_started(&self) {
         if let Ok(mut guard) = self.rx.lock() {
             if let Some(mut rx_taken) = guard.take() {
                 let jobs_clone = self.jobs.clone();
                 let cancels_clone = self.cancels.clone();
-                let sem_clone = self.sem.clone();
+                let active_clone = self.active_jobs.clone();
+                let max_clone = self.max_concurrent.clone();
+                let notify_clone = self.notify.clone();
                 let emit_clone = self.emit.clone();
                 let ffmpeg_clone = self.ffmpeg_path.clone();
                 let ffprobe_clone = self.ffprobe_path.clone();
@@ -98,7 +128,9 @@ impl JobManager {
                 tokio::spawn(async move {
                     Self::dispatcher_loop(
                         &mut rx_taken,
-                        sem_clone,
+                        active_clone,
+                        max_clone,
+                        notify_clone,
                         jobs_clone,
                         cancels_clone,
                         ffmpeg_clone,
@@ -115,7 +147,9 @@ impl JobManager {
     #[allow(clippy::too_many_arguments)]
     async fn dispatcher_loop(
         rx: &mut mpsc::Receiver<String>,
-        sem: Arc<Semaphore>,
+        active_jobs: Arc<AtomicUsize>,
+        max_concurrent: Arc<AtomicUsize>,
+        notify: Arc<Notify>,
         jobs: Arc<RwLock<IndexMap<String, Job>>>,
         cancels: Arc<Mutex<HashMap<String, CancellationToken>>>,
         ffmpeg: PathBuf,
@@ -124,9 +158,24 @@ impl JobManager {
         emit: JobEmitter,
     ) {
         while let Some(job_id) = rx.recv().await {
-            let permit = match sem.clone().acquire_owned().await {
-                Ok(p) => p,
-                Err(_) => break, // Channel closed
+            loop {
+                let cur = active_jobs.load(Ordering::SeqCst);
+                let max = max_concurrent.load(Ordering::SeqCst);
+                if cur < max {
+                    if active_jobs
+                        .compare_exchange(cur, cur + 1, Ordering::SeqCst, Ordering::SeqCst)
+                        .is_ok()
+                    {
+                        break;
+                    }
+                } else {
+                    notify.notified().await;
+                }
+            }
+
+            let _guard = ActiveJobGuard {
+                active: active_jobs.clone(),
+                notify: notify.clone(),
             };
 
             let jobs_ref = jobs.clone();
@@ -137,7 +186,7 @@ impl JobManager {
             let cache_dir_ref = cache_dir.clone();
 
             tokio::spawn(async move {
-                let _permit = permit; // drops on function exit
+                let _job_guard = _guard; // drops on function exit
                 Self::run_job(
                     job_id,
                     jobs_ref,
