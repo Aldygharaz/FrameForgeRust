@@ -7,6 +7,7 @@ import type { ToolsStatus } from '../types/ToolsStatus';
 import type { CompatSummary } from '../types/CompatSummary';
 import type { Job } from '../types/Job';
 import type { PreviewResult } from '../types/PreviewResult';
+import type { SettingsState } from '../types/SettingsState';
 
 export function useTauriEvents() {
   const {
@@ -38,6 +39,7 @@ export function useTauriEvents() {
     let unlistenPreviewProg: (() => void) | undefined;
     let unlistenPreviewReady: (() => void) | undefined;
     let unlistenPreviewFailed: (() => void) | undefined;
+    let unlistenSettingsChanged: (() => void) | undefined;
 
     const setup = async () => {
       if (isFixturesMode) {
@@ -73,7 +75,7 @@ export function useTauriEvents() {
         try {
           const initialSettings = await api.getSettings();
           if (initialSettings) {
-            setAppSettings(initialSettings);
+            setAppSettings(initialSettings.settings);
           }
         } catch (err) {
           console.warn('Failed to fetch initial settings:', err);
@@ -138,6 +140,10 @@ export function useTauriEvents() {
         unlistenPreviewFailed = await listen<{ file_id: string; error: unknown }>('preview://failed', (event) => {
           setPreviewProgress(event.payload.file_id, null);
         });
+
+        unlistenSettingsChanged = await listen<SettingsState>('settings://changed', (event) => {
+          setAppSettings(event.payload.settings);
+        });
       } catch (err) {
         console.error('Failed to register tauri event listeners:', err);
       }
@@ -156,6 +162,7 @@ export function useTauriEvents() {
       unlistenPreviewProg?.();
       unlistenPreviewReady?.();
       unlistenPreviewFailed?.();
+      unlistenSettingsChanged?.();
     };
   }, [
     setTools,

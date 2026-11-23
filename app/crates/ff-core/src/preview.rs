@@ -17,16 +17,24 @@ use crate::types::{
 
 /// Select 4 sample indexes for preview rendering:
 /// Those with findings first, then spread evenly across the 6 samples.
-pub fn select_preview_picks(samples: &[SamplePoint], findings: &[Finding]) -> Vec<usize> {
+pub fn select_preview_picks(
+    samples: &[SamplePoint],
+    findings: &[Finding],
+    count: usize,
+) -> Vec<usize> {
     let n_samples = samples.len();
     if n_samples == 0 {
         return vec![];
     }
-    if n_samples <= 4 {
+    let target = match count {
+        2 | 4 | 6 => count,
+        _ => 4,
+    };
+    if n_samples <= target {
         return (0..n_samples).collect();
     }
 
-    let mut picks = Vec::with_capacity(4);
+    let mut picks = Vec::with_capacity(target);
 
     // 1. Add samples referenced by findings
     for f in findings {
@@ -34,19 +42,26 @@ pub fn select_preview_picks(samples: &[SamplePoint], findings: &[Finding]) -> Ve
             let i = idx as usize;
             if i < n_samples && !picks.contains(&i) {
                 picks.push(i);
-                if picks.len() == 4 {
+                if picks.len() == target {
                     return picks;
                 }
             }
         }
     }
 
-    // 2. Spread remaining picks evenly (e.g. 0, 1, 3, 5 or 0, 2, 3, 5)
-    let spread_candidates = [0, 1, 3, 5, 2, 4];
-    for &idx in &spread_candidates {
+    // 2. Spread remaining picks evenly
+    let spread_candidates: &[usize] = if target == 2 {
+        &[0, 5, 1, 3, 2, 4]
+    } else if target == 6 {
+        &[0, 1, 2, 3, 4, 5]
+    } else {
+        &[0, 1, 3, 5, 2, 4]
+    };
+
+    for &idx in spread_candidates {
         if idx < n_samples && !picks.contains(&idx) {
             picks.push(idx);
-            if picks.len() == 4 {
+            if picks.len() == target {
                 break;
             }
         }
@@ -55,7 +70,7 @@ pub fn select_preview_picks(samples: &[SamplePoint], findings: &[Finding]) -> Ve
     picks
 }
 
-/// Renders 4 preview frame pairs (original vs processed), plus optional 3s clip and size estimate.
+/// Renders preview frame pairs (original vs processed), plus optional 3s clip and size estimate.
 #[allow(clippy::too_many_arguments)]
 pub fn render_preview_sync<F>(
     tools: &ToolPaths,
@@ -68,13 +83,19 @@ pub fn render_preview_sync<F>(
     samples: &[SamplePoint],
     cache_dir: &Path,
     with_clip: bool,
+    preview_frames_count: u8,
+    thread_limit: u16,
     cancel: Option<Arc<AtomicBool>>,
     mut on_progress: F,
 ) -> Result<PreviewResult, AppError>
 where
     F: FnMut(u32, u32),
 {
-    let settings_hash = compute_settings_hash(settings, media.size_bytes, 0);
+    let target_frames = match preview_frames_count {
+        2 | 4 | 6 => preview_frames_count,
+        _ => 4,
+    };
+    let settings_hash = compute_settings_hash(settings, media.size_bytes, 0, target_frames);
     let preview_dir = cache_dir
         .join("previews")
         .join(source_hash)
@@ -129,9 +150,11 @@ where
         full_vf.contains("hqdn3d") || full_vf.contains("nlmeans") || full_vf.contains("bwdif");
 
     let src_str = source_path.to_string_lossy().to_string();
-    let picks = select_preview_picks(samples, findings);
+    let picks = select_preview_picks(samples, findings, target_frames as usize);
     let total_steps = (picks.len() + if with_clip { 1 } else { 0 }) as u32;
     let mut done_steps = 0u32;
+
+    let thr_str = thread_limit.to_string();
 
     let mut preview_frames = Vec::with_capacity(picks.len());
 
@@ -171,6 +194,9 @@ where
             if !canvas_vf.is_empty() {
                 args.extend_from_slice(&["-vf", &canvas_vf]);
             }
+            if thread_limit > 0 {
+                args.extend_from_slice(&["-threads", &thr_str]);
+            }
             args.extend_from_slice(&["-y", &out_str]);
 
             let _ = spawn_child_sync(&tools.ffmpeg, &args, cancel.clone())?;
@@ -206,6 +232,9 @@ where
                 }
             }
 
+            if thread_limit > 0 {
+                args.extend_from_slice(&["-threads", &thr_str]);
+            }
             args.extend_from_slice(&["-y", &out_str]);
 
             let _ = spawn_child_sync(&tools.ffmpeg, &args, cancel.clone())?;
@@ -260,7 +289,7 @@ where
         };
         let complex_filter = format!("[0:v]split[a][b];[a]{c_vf}[l];[b]{f_vf}[r];[l][r]hstack[v]");
 
-        let clip_args = [
+        let mut clip_args = vec![
             "-hide_banner",
             "-nostdin",
             "-v",
@@ -286,9 +315,11 @@ where
             "yuv420p",
             "-movflags",
             "+faststart",
-            "-y",
-            &clip_str,
         ];
+        if thread_limit > 0 {
+            clip_args.extend_from_slice(&["-threads", &thr_str]);
+        }
+        clip_args.extend_from_slice(&["-y", &clip_str]);
 
         if spawn_child_sync(&tools.ffmpeg, &clip_args, cancel.clone()).is_ok() {
             clip_path = Some(clip_str);
@@ -391,12 +422,33 @@ mod tests {
             },
         ];
 
-        let picks = select_preview_picks(&samples, &findings);
+        let picks = select_preview_picks(&samples, &findings, 4);
         assert_eq!(picks.len(), 4);
         // Findings 2 and 4 must come first
         assert_eq!(picks[0], 2);
         assert_eq!(picks[1], 4);
         // The remaining 2 picks fill from spread candidates
         assert!(picks.contains(&0) || picks.contains(&1));
+    }
+
+    #[test]
+    fn preview_picks_count_2_4_6() {
+        let samples: Vec<SamplePoint> = (0..6)
+            .map(|i| SamplePoint {
+                index: i,
+                time_s: i as f64 * 5.0,
+                frame_path: format!("/path/{i}.png"),
+            })
+            .collect();
+        let findings = Vec::new();
+
+        let picks_2 = select_preview_picks(&samples, &findings, 2);
+        assert_eq!(picks_2.len(), 2);
+
+        let picks_4 = select_preview_picks(&samples, &findings, 4);
+        assert_eq!(picks_4.len(), 4);
+
+        let picks_6 = select_preview_picks(&samples, &findings, 6);
+        assert_eq!(picks_6.len(), 6);
     }
 }

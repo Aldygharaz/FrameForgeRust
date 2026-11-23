@@ -2,4 +2,4 @@
 import type { PlanMode } from "./PlanMode";
 import type { SizeEstimate } from "./SizeEstimate";
 
-export type PlanSummary = { mode: PlanMode, bullets: Array<string>, output_path: string, output_name: string, target_width: number, target_height: number, estimate: SizeEstimate | null, needs_preview: boolean, settings_hash: string, warnings: Array<string>, nothing_to_change: boolean, };
+export type PlanSummary = { mode: PlanMode, bullets: Array<string>, output_path: string, output_name: string, target_width: number, target_height: number, estimate: SizeEstimate | null, needs_preview: boolean, settings_hash: string, warnings: Array<string>, nothing_to_change: boolean, replaces_existing: string | null, };

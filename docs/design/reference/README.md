@@ -3,6 +3,7 @@
 - `Main.dc.html` — Check screen, working state
 - `Empty.dc.html` — Check screen, no files
 - `Queue.dc.html` — Queue + report/failure panel
+- `Settings.dc.html` — Settings (General / Performance / Enhancement / Tools)
 
 These files are in a design-canvas format (`<x-dc>`, `<sc-if>`, `<sc-for>`, `class Component extends DCLogic`).
 They do **not** run outside the design tool and are **not** production code.

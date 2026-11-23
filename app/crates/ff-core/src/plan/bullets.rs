@@ -131,7 +131,7 @@ mod tests {
             force_cfr: false,
             deinterlace: None,
             audio: crate::types::AudioChoice::Auto,
-            output_dir: String::new(),
+            output_dir: None,
             encoder: EncoderChoice::Auto,
         }
     }

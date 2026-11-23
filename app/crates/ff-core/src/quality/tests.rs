@@ -243,7 +243,7 @@ async fn preview_renders_8_pngs() {
         force_cfr: false,
         deinterlace: None,
         audio: crate::types::AudioChoice::Auto,
-        output_dir: std::env::temp_dir().to_string_lossy().to_string(),
+        output_dir: Some(std::env::temp_dir().to_string_lossy().to_string()),
         encoder: crate::types::EncoderChoice::Auto,
     };
 
@@ -258,6 +258,8 @@ async fn preview_renders_8_pngs() {
         &samples,
         &cache_dir,
         true,
+        4,
+        0,
         None,
         |done, total| {
             println!("Preview progress: {done}/{total}");
@@ -337,7 +339,7 @@ async fn enhanced_export_validates() {
         force_cfr: false,
         deinterlace: None,
         audio: crate::types::AudioChoice::Auto,
-        output_dir: out_dir.to_string_lossy().to_string(),
+        output_dir: Some(out_dir.to_string_lossy().to_string()),
         encoder: EncoderChoice::Cpu,
     };
 
@@ -364,9 +366,9 @@ async fn enhanced_export_validates() {
         error: None,
     };
 
-    let hash = crate::plan::hash::compute_settings_hash(&settings, file_entry.size_bytes, 0);
+    let hash = crate::plan::hash::compute_settings_hash(&settings, file_entry.size_bytes, 0, 4);
     let job = jm
-        .enqueue_with_preview(&file_entry, &registry, settings, Some(&hash))
+        .enqueue_with_preview(&file_entry, &registry, settings, Some(&hash), None)
         .await
         .expect("enqueue");
     let job_id = job.id;

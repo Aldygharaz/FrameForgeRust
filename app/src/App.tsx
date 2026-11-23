@@ -1,29 +1,37 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Shell } from './app/Shell';
 import { useTauriEvents } from './app/useTauriEvents';
 import { useStore } from './store';
 import { api } from './lib/tauri';
 
 export default function App() {
-  const { setTools, appSettings, setAppSettings } = useStore();
+  const { setTools, appSettings, setAppSettings, showToast } = useStore();
+  const [ready, setReady] = useState(false);
   useTauriEvents();
 
-  // Load initial settings and tools
+  // Load initial settings and tools before rendering
   useEffect(() => {
     let mounted = true;
 
     async function init() {
       try {
-        const [toolsStatus, loadedSettings] = await Promise.all([
+        const [toolsStatus, settingsState] = await Promise.all([
           api.getToolsStatus(false),
           api.getSettings(),
         ]);
         if (mounted) {
           setTools(toolsStatus);
-          setAppSettings(loadedSettings);
+          setAppSettings(settingsState.settings);
+          if (settingsState.corrupt_recovered) {
+            showToast('Settings were reset because the file was damaged.');
+          }
+          setReady(true);
         }
       } catch (err) {
         console.error('Failed to initialize app:', err);
+        if (mounted) {
+          setReady(true);
+        }
       }
     }
 
@@ -32,7 +40,7 @@ export default function App() {
     return () => {
       mounted = false;
     };
-  }, [setTools, setAppSettings]);
+  }, [setTools, setAppSettings, showToast]);
 
   // Apply theme to documentElement
   useEffect(() => {
@@ -52,6 +60,10 @@ export default function App() {
       applyTheme(theme === 'dark');
     }
   }, [appSettings?.theme]);
+
+  if (!ready) {
+    return <div style={{ minHeight: '100vh', background: '#0A0B0D' }} />;
+  }
 
   return <Shell />;
 }

@@ -16,6 +16,7 @@ pub fn build_ffmpeg_args(
     decision: &Decision,
     filter_graph: &FilterGraph,
     temp_pass_dir: Option<&Path>,
+    thread_limit: u16,
 ) -> Vec<Vec<String>> {
     let input_str = input_path.to_string_lossy().to_string();
     let output_str = output_part_path.to_string_lossy().to_string();
@@ -101,6 +102,7 @@ pub fn build_ffmpeg_args(
                         settings,
                         decision,
                         filter_graph,
+                        thread_limit,
                     );
                 }
             }
@@ -192,6 +194,11 @@ pub fn build_ffmpeg_args(
                     pass.push("-ar".into());
                     pass.push(ar.to_string());
                 }
+            }
+
+            if thread_limit > 0 {
+                pass.push("-threads".into());
+                pass.push(thread_limit.to_string());
             }
 
             pass.extend([
@@ -372,6 +379,7 @@ fn build_two_pass_args(
     _settings: &ExportSettings,
     decision: &Decision,
     filter_graph: &FilterGraph,
+    thread_limit: u16,
 ) -> Vec<Vec<String>> {
     let duration = media.duration_s.unwrap_or(10.0);
     let target_bits = target_mb as f64 * 8.0 * 1_000_000.0;
@@ -401,6 +409,10 @@ fn build_two_pass_args(
     if let FilterGraph::Vf(vf) = filter_graph {
         pass1.push("-vf".into());
         pass1.push(vf.clone());
+    }
+    if thread_limit > 0 {
+        pass1.push("-threads".into());
+        pass1.push(thread_limit.to_string());
     }
     pass1.extend([
         "-c:v".into(),
@@ -432,6 +444,10 @@ fn build_two_pass_args(
     if let FilterGraph::Vf(vf) = filter_graph {
         pass2.push("-vf".into());
         pass2.push(vf.clone());
+    }
+    if thread_limit > 0 {
+        pass2.push("-threads".into());
+        pass2.push(thread_limit.to_string());
     }
     pass2.extend([
         "-c:v".into(),

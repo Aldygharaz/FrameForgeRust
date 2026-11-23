@@ -11,7 +11,8 @@ Status board. Gemini updates this at the end of every phase (format in GEMINI.md
 | 4 | Standard optimization & export | ✅ SELESAI |
 | 5 | Visual quality & enhancement | ✅ SELESAI |
 | 6 | Batch, settings, polish | ✅ SELESAI |
-| 7 | Packaging & docs | ⏳ next |
+| 7 | Packaging & docs | ✅ SELESAI (lapor Gemini) |
+| 6B | Settings that actually work (review fix) | ⏳ current — docs/phases/PHASE-6B-SETTINGS.md |
 | 8 | AI upscaling (v1.1) | later |
 
 ## Decisions already made (2026-11-23, Claude review of master prompt v2)
@@ -28,6 +29,7 @@ Status board. Gemini updates this at the end of every phase (format in GEMINI.md
 - Design handoff added (2026-11-23): UI-SPEC.md, CONTRACTS.md, GEMINI-PLAYBOOK.md, design/tokens.css, design/reference/*.dc.html. Design is final — build it exactly.
 - Stack confirmed: Tauri 2 + React (UI) with all logic in Rust `ff-core`. Lightness enforced by the performance budget in PRD §19 (measured in Phase 6–7). Native Rust UI (Slint) stays a fallback option if the budget can't be met.
 - Detailed phase guides added (2026-11-23): docs/phases/PHASE-0..7.md + ALGORITHMS.md. Each session follows the current PHASE-N.md.
+- Review 2026-11-23 (Claude): Settings are saved but mostly not applied; settings not loaded at startup; exports use `ffmpeg` from PATH instead of the bundled sidecar. Fix plan = PHASE-6B-SETTINGS.md (findings F1–F14). Settings design added: docs/design/screens/09–12, reference/Settings.dc.html.
 
 ## Log
 
@@ -703,6 +705,87 @@ Cara jalanin:
   cd app; npm run tauri dev
   # atau jalankan langsung installer:
   app\target\release\bundle\nsis\FrameForge_0.1.0_x64-setup.exe
+
+## Fase 6B — Settings yang Berfungsi Nyata — SELESAI
+Ringkasnya: Perbaikan total 14 temuan review (F1–F14). Seluruh pengaturan aplikasi sekarang persisten di `settings.json`, tervalidasi di layer Rust (ff-core), mengalir secara nyata ke logic plan/export/queue, dan UI Settings dibangun ulang secara presisi sesuai referensi desain `Settings.dc.html` tanpa tombol mati atau mock data.
+
+Yang dikerjakan:
+- **Rust Backend (`crates/ff-core`):**
+  - F1 & F13: Implementasi atomic save dengan safe file swap (`.tmp` -> `settings.json`) dan backup otomatis file korup (`settings.corrupt.<timestamp>.json`). Menambahkan `clamp_settings` dan validasi output dir (mencegah path read-only/invalid) serta penolakan encoder yang gagal tes smoke.
+  - F2: Eliminasi 100% hardcoded `PathBuf::from("ffmpeg")` di seluruh kodebase (`git grep` nol hasil). Path tool sekarang dinamis dan di-cache dalam thread-safe `Arc<RwLock<PathBuf>>`.
+  - F3: Mengalirkan `AppSettings` ke `PlanCtx` di `build_plan`, `build_batch_plan`, dispatcher queue, dan worker jobs. Opsi `output_dir` (jika kosong mengambil default global), `preferred_encoder` (resolusi dari auto ke pilihan global), dan `thread_limit` (-threads N disuntikkan ke encode passes) berfungsi nyata.
+  - F4: Penanganan `replace_existing` per ALGORITHMS A10. Jika aktif, output file yang sudah ada digantikan hanya setelah proses verifikasi ekspor sukses (`replace_with_verified`), mencegah kehilangan file jika encoding gagal di tengah jalan.
+  - F5: Menghubungkan `preview_frames` (2, 4, 6) ke hash settings dan sampling frame preview, serta menerapkan `thread_limit` pada render preview FFmpeg.
+  - F6: Implementasi LRU cache eviction (ALGORITHMS A18) dengan batas kuota `cache_limit_gb`. Eviction berjalan bertahap (previews -> samples -> thumbs) dengan verifikasi strict path traversal.
+  - F7 & F8: Sinkronisasi flag profil `pinned_profiles` dan `disabled_profiles` ke `AppSettings`, persisten antar sesi.
+- **Tauri Bridge (`src-tauri`):**
+  - F9 & F10: Perintah baru `get_settings`, `update_settings`, `reset_settings`, `reset_ffmpeg_dir`, `open_log_folder`, `relaunch`. Deteksi tools source (`bundled`, `custom`, `path`) dan perhitungan free space drive secara native via Windows API `GetDiskFreeSpaceExW`.
+  - Menolak penghapusan cache saat preview sedang aktif berjalan (`CacheBusy`).
+  - Menambahkan custom cache directory ke scope Tauri asset protocol.
+- **Frontend (`app/src`):**
+  - F11: Membangun ulang `SettingsScreen.tsx` mengikuti 100% spesifikasi `docs/design/reference/Settings.dc.html` dan screens 09–12. Memuat subnav (General, Performance, Enhancement, Tools), segmented control theme/action/frames/concurrent, thread stepper, replace switch, encoder radio group dengan indikator status hasil smoke test, progress bar cache usage, dan dialog konfirmasi clear cache / reset settings.
+  - F12: Perbaikan `defaultExportSettings.output_dir: null` dan pemisahan state agar `setAppSettings` tidak merusak `exportSettings` pengguna. Label folder di ExportActions membaca `PlanSummary.output_path` teresolusi.
+  - Menambahkan listener event `settings://changed` di `useTauriEvents.ts` dan pre-fetch settings di `App.tsx` dengan penanganan toast pemulihan file korup.
+- **Pengujian & Types:**
+  - Regenerasi TypeScript types via ts-rs (`SettingsPatch`, `SettingsState`, `ToolsSource`, `AppSettings`).
+  - Menulis 10 unit tests baru di `ff-core` dan unit test store di `settingsStore.test.ts`.
+
+File yang dibuat/diubah:
+- app/crates/ff-core/src/types/settings.rs
+- app/crates/ff-core/src/types/plan.rs
+- app/crates/ff-core/src/types/mod.rs
+- app/crates/ff-core/src/settings.rs
+- app/crates/ff-core/src/media_cache.rs
+- app/crates/ff-core/src/preview.rs
+- app/crates/ff-core/src/plan/mod.rs
+- app/crates/ff-core/src/plan/naming.rs
+- app/crates/ff-core/src/plan/args.rs
+- app/crates/ff-core/src/plan/hash.rs
+- app/crates/ff-core/src/jobs/mod.rs
+- app/src-tauri/src/state.rs
+- app/src-tauri/src/commands.rs
+- app/src-tauri/src/lib.rs
+- app/src/types/index.ts
+- app/src/types/SettingsPatch.ts
+- app/src/types/SettingsState.ts
+- app/src/types/ToolsSource.ts
+- app/src/lib/tauri.ts
+- app/src/store/index.ts
+- app/src/store/settingsStore.test.ts
+- app/src/screens/settings/SettingsScreen.tsx
+- app/src/screens/check/ExportActions.tsx
+- app/src/app/useTauriEvents.ts
+- app/src/App.tsx
+- docs/CONTRACTS.md
+- docs/PROGRESS.md
+
+Tes (perintah asli + hasil asli, dipotong):
+- `cargo test --manifest-path app/Cargo.toml --workspace` → `test result: ok. 165 passed; 0 failed; 8 ignored` (exit code 0)
+- `cargo clippy --manifest-path app/Cargo.toml --workspace -- -D warnings` → `Finished dev profile [unoptimized + debuginfo] target(s) in 2.95s` (0 warning, exit code 0)
+- `cargo fmt --manifest-path app/Cargo.toml --all -- --check` → clean (exit code 0)
+- `npm --prefix app test -- --run` → `4 passed (4), 20 passed (20)` (exit code 0)
+- `npm --prefix app run build` → `tsc && vite build` (dist built in 366ms, exit code 0)
+- `git grep -F 'PathBuf::from("ffmpeg")'` → 0 hasil (exit code 1)
+
+Yang perlu Bos cek manual:
+1. Jalankan `cd app; npm run tauri dev`.
+2. Klik tab Settings (`Ctrl 4`):
+   - Di subnav General: ganti Theme (Dark / Light / System), pilih Output folder kustom via picker, coba toggle switch "Replace existing exports".
+   - Di subnav Performance: periksa daftar Video encoder dan badge status pengujian hardware, coba ubah CPU threads stepper dan cache limit segmented control.
+   - Di subnav Enhancement: ubah Default action (Check / Optimize / Enhance) dan Preview frames (2 / 4 / 6).
+   - Di subnav Tools: periksa badge status FFmpeg (bundled), klik "Re-scan" dan "Test again" untuk hardware encoders.
+   - Klik "Open log folder" → folder log terbuka di Windows File Explorer.
+   - Klik "Reset all settings…" → modal muncul, konfirmasi reset mengembalikan setting ke default.
+3. Masuk ke tab Check (`Ctrl 1`), drag video ke aplikasi:
+   - Periksa bahwa action default mengikuti pengaturan di Settings.
+   - Ekspor video dan periksa bahwa output masuk ke folder yang telah disetting.
+
+Masalah tersisa:
+- Tidak ada. Seluruh 14 temuan F1–F14 terselesaikan dan seluruh quality gate (test, clippy, fmt, vitest, build) lulus 100%.
+
+Cara jalanin:
+  cd app; npm run tauri dev
+
 
 
 

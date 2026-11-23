@@ -13,7 +13,6 @@ export const ExportActions: FC = () => {
   const selectedProfileIds = useStore((s) => s.selectedProfileIds);
   const files = useStore((s) => s.files);
   const exportSettings = useStore((s) => s.exportSettings);
-  const setExportSettings = useStore((s) => s.setExportSettings);
   const planSummary = useStore((s) => s.planSummary);
   const appSettings = useStore((s) => s.appSettings);
   const setAppSettings = useStore((s) => s.setAppSettings);
@@ -45,9 +44,12 @@ export const ExportActions: FC = () => {
     }
   };
 
-  // Folder display
-  const outputDir = exportSettings.output_dir || appSettings?.output_dir || 'Default folder';
-  const shortFolder = outputDir.split(/[\\/]/).filter(Boolean).pop() || outputDir;
+  // Folder display resolved from plan output_path per Phase 6B Step 4
+  const resolvedOutputPath = planSummary?.output_path;
+  const resolvedDir = resolvedOutputPath
+    ? resolvedOutputPath.replace(/[\\/][^\\/]+$/, '')
+    : (exportSettings.output_dir || appSettings?.output_dir || 'Default folder');
+  const shortFolder = resolvedDir.split(/[\\/]/).filter(Boolean).pop() || resolvedDir;
 
   const handleChangeFolder = async () => {
     try {
@@ -57,12 +59,8 @@ export const ExportActions: FC = () => {
         title: 'Choose output folder',
       });
       if (selected && typeof selected === 'string') {
-        setExportSettings({ output_dir: selected });
-        if (appSettings) {
-          const updated = { ...appSettings, output_dir: selected };
-          await api.saveSettings(updated);
-          setAppSettings(updated);
-        }
+        const res = await api.updateSettings({ output_dir: selected });
+        setAppSettings(res.settings);
       }
     } catch (err) {
       console.warn('Failed to choose folder:', err);
@@ -228,7 +226,7 @@ export const ExportActions: FC = () => {
           type="button"
           onClick={handleChangeFolder}
           className="underline underline-offset-2 hover:text-text cursor-pointer transition-colors"
-          title={outputDir}
+          title={resolvedDir}
         >
           {shortFolder}
         </button>{' '}

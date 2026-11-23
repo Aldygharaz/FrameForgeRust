@@ -9,7 +9,8 @@ import type { ExportSettings } from '../types/ExportSettings';
 import type { PlanSummary } from '../types/PlanSummary';
 import type { BatchPlanResult } from '../types/BatchPlanResult';
 import type { Job } from '../types/Job';
-import type { AppSettings } from '../types/AppSettings';
+import type { SettingsState } from '../types/SettingsState';
+import type { SettingsPatch } from '../types/SettingsPatch';
 import type { EncoderInfo } from '../types/EncoderInfo';
 
 export const isFixturesMode =
@@ -66,9 +67,13 @@ export const api = {
     invoke<void>('save_report', { target, path }),
   revealInFolder: (path: string) => invoke<void>('reveal_in_folder', { path }),
   retestEncoders: () => invoke<EncoderInfo[]>('retest_encoders'),
-  getSettings: () => invoke<AppSettings>('get_settings'),
-  saveSettings: (settings: AppSettings) =>
-    invoke<AppSettings>('save_settings', { settings }),
+  getSettings: () => invoke<SettingsState>('get_settings'),
+  updateSettings: (patch: SettingsPatch) =>
+    invoke<SettingsState>('update_settings', { patch }),
+  resetSettings: () => invoke<SettingsState>('reset_settings'),
+  resetFfmpegDir: () => invoke<ToolsStatus>('reset_ffmpeg_dir'),
+  openLogFolder: () => invoke<void>('open_log_folder'),
+  relaunch: () => invoke<void>('relaunch'),
   startQualityScan: (fileId: string) =>
     invoke<void>('start_quality_scan', { fileId }),
   renderPreview: (fileId: string, settings: ExportSettings, withClip: boolean) =>

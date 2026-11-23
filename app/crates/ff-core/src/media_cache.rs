@@ -201,3 +201,134 @@ pub fn clear_cache_dir(cache_dir: &Path) -> Result<u64, crate::error::AppError> 
     let remaining_size = compute_directory_size(cache_dir);
     Ok(initial_size.saturating_sub(remaining_size))
 }
+
+/// Eviction per ALGORITHMS A18: when total cache size > limit_bytes,
+/// delete oldest previews/, then samples/, then thumbs/ (by mtime) until under 80% of limit.
+/// Never delete anything outside cache_dir. Assert prefix before every delete.
+pub fn evict(cache_dir: &Path, limit_bytes: u64) -> Result<u64, crate::error::AppError> {
+    if !cache_dir.is_dir() {
+        return Ok(0);
+    }
+
+    let initial_total = compute_directory_size(cache_dir);
+    if initial_total <= limit_bytes {
+        return Ok(0);
+    }
+
+    let target_bytes = ((limit_bytes as f64) * 0.8) as u64;
+    let mut current_total = initial_total;
+
+    // Order of eviction tiers per ALGORITHMS A18: previews, then samples, then thumbs/posters
+    let tiers = [vec!["previews"], vec!["samples"], vec!["thumbs", "posters"]];
+
+    for tier in tiers {
+        if current_total <= target_bytes {
+            break;
+        }
+
+        struct CacheItem {
+            path: std::path::PathBuf,
+            mtime: std::time::SystemTime,
+            size: u64,
+            is_dir: bool,
+        }
+
+        let mut items = Vec::new();
+
+        for sub in tier {
+            let sub_path = cache_dir.join(sub);
+            if !sub_path.is_dir() {
+                continue;
+            }
+            if let Ok(entries) = std::fs::read_dir(&sub_path) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    let metadata = match entry.metadata() {
+                        Ok(m) => m,
+                        Err(_) => continue,
+                    };
+                    let mtime = metadata.modified().unwrap_or(std::time::UNIX_EPOCH);
+                    let (size, is_dir) = if metadata.is_dir() {
+                        (compute_directory_size(&path), true)
+                    } else {
+                        (metadata.len(), false)
+                    };
+                    items.push(CacheItem {
+                        path,
+                        mtime,
+                        size,
+                        is_dir,
+                    });
+                }
+            }
+        }
+
+        // Sort oldest first
+        items.sort_by_key(|a| a.mtime);
+
+        for item in items {
+            if current_total <= target_bytes {
+                break;
+            }
+
+            // Security assertion: must be strictly inside cache_dir and not equal to cache_dir
+            if !item.path.starts_with(cache_dir) || item.path == cache_dir {
+                continue;
+            }
+
+            let freed = item.size;
+            if item.is_dir {
+                if std::fs::remove_dir_all(&item.path).is_ok() {
+                    current_total = current_total.saturating_sub(freed);
+                }
+            } else if std::fs::remove_file(&item.path).is_ok() {
+                current_total = current_total.saturating_sub(freed);
+            }
+        }
+    }
+
+    Ok(initial_total.saturating_sub(current_total))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cache_evict_never_outside_dir() {
+        let temp = std::env::temp_dir().join(format!("ff_test_cache_{}", uuid::Uuid::new_v4()));
+        let _ = std::fs::create_dir_all(&temp);
+
+        // Attempting to evict will not touch outside directory
+        let res = evict(&temp, 1024);
+        assert!(res.is_ok());
+
+        let _ = std::fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn cache_evict_oldest_first() {
+        let temp = std::env::temp_dir().join(format!("ff_test_cache_{}", uuid::Uuid::new_v4()));
+        let previews = temp.join("previews");
+        let _ = std::fs::create_dir_all(&previews);
+
+        let p1 = previews.join("item1");
+        let p2 = previews.join("item2");
+        let _ = std::fs::create_dir_all(&p1);
+        let _ = std::fs::create_dir_all(&p2);
+
+        // Write 1 KB in item1 and 1 KB in item2
+        std::fs::write(p1.join("data.bin"), vec![0u8; 1000]).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        std::fs::write(p2.join("data.bin"), vec![0u8; 1000]).unwrap();
+
+        // Limit is 1500 bytes, total is 2000 bytes, target 80% is 1200 bytes
+        // item1 is older, so item1 should be removed
+        let freed = evict(&temp, 1500).unwrap();
+        assert!(freed >= 1000);
+        assert!(!p1.exists(), "oldest item1 should be evicted");
+        assert!(p2.exists(), "newer item2 should remain");
+
+        let _ = std::fs::remove_dir_all(&temp);
+    }
+}

@@ -4,10 +4,118 @@ use tauri::Emitter;
 
 use ff_core::{
     error::{AppError, ErrorCode},
-    types::{CompatReport, CompatSummary, FileEntry, FileState, ProfileSummary, ToolsStatus},
+    types::{
+        AppSettings, CompatReport, CompatSummary, FileEntry, FileState, ProfileSummary,
+        SettingsPatch, SettingsState, ToolsSource, ToolsStatus,
+    },
 };
 
 use crate::state::AppState;
+
+#[cfg(windows)]
+fn get_free_disk_space(dir: &std::path::Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    let check_dir = if dir.exists() {
+        dir.to_path_buf()
+    } else {
+        dir.ancestors()
+            .find(|p| p.exists())
+            .map(|p| p.to_path_buf())
+            .unwrap_or_else(|| dir.to_path_buf())
+    };
+
+    let mut wide: Vec<u16> = check_dir.as_os_str().encode_wide().collect();
+    wide.push(0);
+    let mut free_bytes_available: u64 = 0;
+    let mut total_bytes: u64 = 0;
+    let mut total_free_bytes: u64 = 0;
+    extern "system" {
+        fn GetDiskFreeSpaceExW(
+            lpDirectoryName: *const u16,
+            lpFreeBytesAvailableToCaller: *mut u64,
+            lpTotalNumberOfBytes: *mut u64,
+            lpTotalNumberOfFreeBytes: *mut u64,
+        ) -> i32;
+    }
+    let success = unsafe {
+        GetDiskFreeSpaceExW(
+            wide.as_ptr(),
+            &mut free_bytes_available,
+            &mut total_bytes,
+            &mut total_free_bytes,
+        )
+    };
+    if success != 0 {
+        Some(free_bytes_available)
+    } else {
+        None
+    }
+}
+
+#[cfg(not(windows))]
+fn get_free_disk_space(_dir: &std::path::Path) -> Option<u64> {
+    None
+}
+
+fn determine_tools_source(
+    tools: &Option<ToolsStatus>,
+    override_dir: &Option<PathBuf>,
+) -> ToolsSource {
+    if override_dir.is_some() {
+        return ToolsSource::Custom;
+    }
+    if let Some(ref t) = tools {
+        if let Some(ref ff) = t.ffmpeg {
+            let ff_path = PathBuf::from(&ff.path);
+            if let Ok(exe) = std::env::current_exe() {
+                if let Some(exe_dir) = exe.parent() {
+                    if let Some(ff_parent) = ff_path.parent() {
+                        if ff_parent == exe_dir || ff_parent == exe_dir.join("binaries") {
+                            return ToolsSource::Bundled;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    ToolsSource::Path
+}
+
+async fn build_settings_state(settings: &AppSettings, state: &AppState) -> SettingsState {
+    let cpu_threads = std::thread::available_parallelism()
+        .map(|n| n.get() as u16)
+        .unwrap_or(16);
+
+    let effective_cache_dir = if let Some(ref c) = settings.cache_dir {
+        PathBuf::from(c)
+    } else {
+        state.paths.cache_dir.clone()
+    };
+
+    let cache_bytes = ff_core::media_cache::compute_directory_size(&effective_cache_dir);
+    let output_path = PathBuf::from(&settings.output_dir);
+    let output_free_bytes = get_free_disk_space(&output_path);
+
+    let restart_needed = state.initial_cache_dir != effective_cache_dir;
+
+    let tools_lock = state.tools.read().await.clone();
+    let override_lock = state.ffmpeg_dir_override.read().await.clone();
+    let tools_source = determine_tools_source(&tools_lock, &override_lock);
+
+    let corrupt_recovered = state
+        .corrupt_recovered
+        .swap(false, std::sync::atomic::Ordering::SeqCst);
+
+    SettingsState {
+        settings: settings.clone(),
+        cpu_threads,
+        cache_bytes,
+        output_free_bytes,
+        restart_needed,
+        tools_source,
+        corrupt_recovered,
+    }
+}
 
 #[tauri::command]
 pub async fn get_tools_status(
@@ -24,6 +132,9 @@ pub async fn get_tools_status(
             ffprobe = ?status.ffprobe.as_ref().map(|f| &f.path),
             "tools discovered"
         );
+        if let (Some(f), Some(p)) = (status.ffmpeg_path(), status.ffprobe_path()) {
+            state.jobs.set_tool_paths(f, p);
+        }
         *lock = Some(status);
     }
     Ok(lock.as_ref().unwrap().clone())
@@ -49,7 +160,50 @@ pub async fn set_ffmpeg_dir(
         *override_lock = Some(path.clone());
     }
 
+    {
+        let mut s_guard = state.settings.write().await;
+        s_guard.ffmpeg_dir_override = Some(dir.clone());
+        state.jobs.set_app_settings(s_guard.clone());
+        let _ = ff_core::settings::save_settings(&state.paths.config_dir, &s_guard);
+    }
+
     let status = ff_core::tools::discover(Some(&path)).await;
+    if let (Some(f), Some(p)) = (status.ffmpeg_path(), status.ffprobe_path()) {
+        state.jobs.set_tool_paths(f, p);
+    }
+
+    {
+        let mut lock = state.tools.write().await;
+        *lock = Some(status.clone());
+    }
+
+    app.emit("tools://changed", &status)
+        .map_err(AppError::internal)?;
+
+    Ok(status)
+}
+
+#[tauri::command]
+pub async fn reset_ffmpeg_dir(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<ToolsStatus, AppError> {
+    {
+        let mut override_lock = state.ffmpeg_dir_override.write().await;
+        *override_lock = None;
+    }
+
+    {
+        let mut s_guard = state.settings.write().await;
+        s_guard.ffmpeg_dir_override = None;
+        state.jobs.set_app_settings(s_guard.clone());
+        let _ = ff_core::settings::save_settings(&state.paths.config_dir, &s_guard);
+    }
+
+    let status = ff_core::tools::discover(None).await;
+    if let (Some(f), Some(p)) = (status.ffmpeg_path(), status.ffprobe_path()) {
+        state.jobs.set_tool_paths(f, p);
+    }
 
     {
         let mut lock = state.tools.write().await;
@@ -253,6 +407,7 @@ pub async fn export_profile(
 
 #[tauri::command]
 pub async fn set_profile_flags(
+    app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
     profile_id: String,
     enabled: bool,
@@ -264,6 +419,31 @@ pub async fn set_profile_flags(
     // Clear cache for this profile
     let mut cache = state.compat_cache.write().await;
     cache.retain(|(_, p_id), _| p_id != &profile_id);
+
+    // Update settings with new pinned/disabled lists and persist
+    let new_settings = {
+        let mut s_guard = state.settings.write().await;
+        if pinned {
+            if !s_guard.pinned_profiles.contains(&profile_id) {
+                s_guard.pinned_profiles.push(profile_id.clone());
+            }
+        } else {
+            s_guard.pinned_profiles.retain(|p| p != &profile_id);
+        }
+
+        if !enabled {
+            if !s_guard.disabled_profiles.contains(&profile_id) {
+                s_guard.disabled_profiles.push(profile_id.clone());
+            }
+        } else {
+            s_guard.disabled_profiles.retain(|p| p != &profile_id);
+        }
+        let _ = ff_core::settings::save_settings(&state.paths.config_dir, &s_guard);
+        s_guard.clone()
+    };
+
+    let new_state = build_settings_state(&new_settings, &state).await;
+    let _ = app.emit("settings://changed", &new_state);
 
     Ok(summary)
 }
@@ -309,10 +489,12 @@ pub async fn build_plan(
 
     let prev_hash = state.preview_hashes.read().await.get(&file_id).cloned();
     let reserved = std::collections::HashSet::new();
+    let app_settings = state.settings.read().await.clone();
     let plan_ctx = ff_core::plan::PlanCtx {
         reserved_paths: &reserved,
         preview_hash: prev_hash.as_deref(),
         temp_jobs_dir: None,
+        app_settings: Some(&app_settings),
     };
 
     let tools = {
@@ -337,6 +519,19 @@ pub async fn enqueue_export(
     file_id: String,
     settings: ff_core::types::ExportSettings,
 ) -> Result<ff_core::types::Job, AppError> {
+    // Refuse if tools are not ok per Phase 6B Step 2
+    {
+        let lock = state.tools.read().await;
+        let ok = lock.as_ref().map(|t| t.ok).unwrap_or(false);
+        if !ok {
+            return Err(AppError::new(
+                ErrorCode::ToolsMissing,
+                "FFmpeg is needed first. FFmpeg or FFprobe was not found.",
+                None,
+            ));
+        }
+    }
+
     let file = state.files.get_file(&file_id).await.ok_or_else(|| {
         AppError::new(
             ErrorCode::Unreadable,
@@ -347,9 +542,16 @@ pub async fn enqueue_export(
 
     let prev_hash = state.preview_hashes.read().await.get(&file_id).cloned();
     let reg = state.profiles.read().await;
+    let app_settings = state.settings.read().await.clone();
     state
         .jobs
-        .enqueue_with_preview(&file, &reg, settings, prev_hash.as_deref())
+        .enqueue_with_preview(
+            &file,
+            &reg,
+            settings,
+            prev_hash.as_deref(),
+            Some(&app_settings),
+        )
         .await
 }
 
@@ -388,10 +590,12 @@ pub async fn build_batch_plan(
     };
 
     let reserved = std::collections::HashSet::new();
+    let app_settings = state.settings.read().await.clone();
     let ctx = ff_core::plan::PlanCtx {
         reserved_paths: &reserved,
         preview_hash: None,
         temp_jobs_dir: None,
+        app_settings: Some(&app_settings),
     };
 
     let profile_refs: Vec<&ff_core::profiles::ProfileFile> = profiles.iter().collect();
@@ -411,9 +615,23 @@ pub async fn enqueue_batch_export(
     profile_ids: Vec<String>,
     settings: ff_core::types::ExportSettings,
 ) -> Result<Vec<ff_core::types::Job>, AppError> {
+    // Refuse if tools are not ok per Phase 6B Step 2
+    {
+        let lock = state.tools.read().await;
+        let ok = lock.as_ref().map(|t| t.ok).unwrap_or(false);
+        if !ok {
+            return Err(AppError::new(
+                ErrorCode::ToolsMissing,
+                "FFmpeg is needed first. FFmpeg or FFprobe was not found.",
+                None,
+            ));
+        }
+    }
+
     let mut jobs = Vec::new();
     let reg = state.profiles.read().await;
     let preview_hashes = state.preview_hashes.read().await;
+    let app_settings = state.settings.read().await.clone();
 
     for file_id in file_ids {
         let file = match state.files.get_file(&file_id).await {
@@ -427,7 +645,7 @@ pub async fn enqueue_batch_export(
             s.profile_id = profile_id.clone();
             if let Ok(j) = state
                 .jobs
-                .enqueue_with_preview(&file, &reg, s, prev_hash.as_deref())
+                .enqueue_with_preview(&file, &reg, s, prev_hash.as_deref(), Some(&app_settings))
                 .await
             {
                 jobs.push(j);
@@ -625,7 +843,9 @@ pub async fn retest_encoders(
             .ffmpeg
             .as_ref()
             .map(|f| PathBuf::from(&f.path))
-            .unwrap_or_else(|| PathBuf::from("ffmpeg"));
+            .ok_or_else(|| {
+                AppError::new(ErrorCode::ToolsMissing, "FFmpeg path not found.", None)
+            })?;
         (ff_path, t.encoders.clone())
     };
 
@@ -640,38 +860,136 @@ pub async fn retest_encoders(
 }
 
 #[tauri::command]
-pub async fn get_settings(
-    state: tauri::State<'_, AppState>,
-) -> Result<ff_core::types::AppSettings, AppError> {
+pub async fn get_settings(state: tauri::State<'_, AppState>) -> Result<SettingsState, AppError> {
     let guard = state.settings.read().await;
-    Ok(guard.clone())
+    Ok(build_settings_state(&guard, &state).await)
 }
 
 #[tauri::command]
-pub async fn save_settings(
+pub async fn update_settings(
+    app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
-    settings: ff_core::types::AppSettings,
-) -> Result<ff_core::types::AppSettings, AppError> {
-    let mut guard = state.settings.write().await;
-    *guard = settings.clone();
+    patch: SettingsPatch,
+) -> Result<SettingsState, AppError> {
+    let tools_lock = state.tools.read().await.clone();
+    let known_ids: Vec<String> = {
+        let prof_lock = state.profiles.read().await;
+        prof_lock
+            .list_summaries()
+            .iter()
+            .map(|p| p.id.clone())
+            .collect()
+    };
 
-    // Update job manager concurrency
+    let current = state.settings.read().await.clone();
+    let mut updated = ff_core::settings::merge_patch(&current, &patch);
+    ff_core::settings::clamp_settings(&mut updated, Some(&state.paths.video_dir), Some(&known_ids));
+
+    // Validate per Phase 6B Step 3
+    ff_core::settings::validate_settings(&updated, tools_lock.as_ref())?;
+
+    // Apply concurrency to jobs manager
     state
         .jobs
-        .set_max_concurrent(settings.max_concurrent_jobs as usize);
+        .set_max_concurrent(updated.max_concurrent_jobs as usize);
+    state.jobs.set_app_settings(updated.clone());
 
-    // Persist to config_dir/settings.json
-    let settings_file = state.paths.config_dir.join("settings.json");
-    if let Ok(json) = serde_json::to_string_pretty(&settings) {
-        let _ = std::fs::write(settings_file, json);
+    // Cache limit eviction if changed
+    if updated.cache_limit_gb != current.cache_limit_gb {
+        let effective_cache_dir = if let Some(ref c) = updated.cache_dir {
+            PathBuf::from(c)
+        } else {
+            state.paths.cache_dir.clone()
+        };
+        let limit_bytes = (updated.cache_limit_gb as u64) * 1024 * 1024 * 1024;
+        let _ = ff_core::media_cache::evict(&effective_cache_dir, limit_bytes);
     }
 
-    Ok(settings)
+    // Apply profile flags to registry
+    {
+        let mut prof_guard = state.profiles.write().await;
+        let summaries = prof_guard.list_summaries();
+        for p in &summaries {
+            let is_pinned = updated.pinned_profiles.contains(&p.id);
+            let is_enabled = !updated.disabled_profiles.contains(&p.id);
+            let _ = prof_guard.set_profile_flags(&p.id, is_enabled, is_pinned);
+        }
+    }
+
+    // Save atomically
+    ff_core::settings::save_settings(&state.paths.config_dir, &updated)?;
+
+    {
+        let mut s_guard = state.settings.write().await;
+        *s_guard = updated.clone();
+    }
+
+    let new_state = build_settings_state(&updated, &state).await;
+    let _ = app.emit("settings://changed", &new_state);
+
+    Ok(new_state)
+}
+
+#[tauri::command]
+pub async fn reset_settings(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<SettingsState, AppError> {
+    let current_override = state.ffmpeg_dir_override.read().await.clone();
+    let default_output_dir = state.paths.video_dir.join("FrameForge");
+    let mut def = AppSettings {
+        output_dir: default_output_dir.to_string_lossy().to_string(),
+        ffmpeg_dir_override: current_override
+            .as_ref()
+            .map(|p| p.to_string_lossy().to_string()),
+        ..Default::default()
+    };
+
+    let known_ids: Vec<String> = {
+        let prof_lock = state.profiles.read().await;
+        prof_lock
+            .list_summaries()
+            .iter()
+            .map(|p| p.id.clone())
+            .collect()
+    };
+    ff_core::settings::clamp_settings(&mut def, Some(&state.paths.video_dir), Some(&known_ids));
+
+    state
+        .jobs
+        .set_max_concurrent(def.max_concurrent_jobs as usize);
+    state.jobs.set_app_settings(def.clone());
+
+    ff_core::settings::save_settings(&state.paths.config_dir, &def)?;
+    {
+        let mut s_guard = state.settings.write().await;
+        *s_guard = def.clone();
+    }
+
+    let new_state = build_settings_state(&def, &state).await;
+    let _ = app.emit("settings://changed", &new_state);
+
+    Ok(new_state)
+}
+
+#[tauri::command]
+pub async fn open_log_folder(state: tauri::State<'_, AppState>) -> Result<(), AppError> {
+    tauri_plugin_opener::reveal_item_in_dir(&state.paths.log_dir).map_err(AppError::internal)
+}
+
+#[tauri::command]
+pub async fn relaunch(app: tauri::AppHandle) -> Result<(), AppError> {
+    app.restart();
 }
 
 #[tauri::command]
 pub async fn cache_size(state: tauri::State<'_, AppState>) -> Result<u64, AppError> {
-    let cache_dir = state.paths.cache_dir.clone();
+    let settings = state.settings.read().await;
+    let cache_dir = if let Some(ref c) = settings.cache_dir {
+        PathBuf::from(c)
+    } else {
+        state.paths.cache_dir.clone()
+    };
     tokio::task::spawn_blocking(move || {
         Ok(ff_core::media_cache::compute_directory_size(&cache_dir))
     })
@@ -681,7 +999,23 @@ pub async fn cache_size(state: tauri::State<'_, AppState>) -> Result<u64, AppErr
 
 #[tauri::command]
 pub async fn clear_cache(state: tauri::State<'_, AppState>) -> Result<u64, AppError> {
-    let cache_dir = state.paths.cache_dir.clone();
+    // Refuse while a preview is rendering per Phase 6B Step 6
+    let active_previews = state.preview_cancellations.read().await;
+    if !active_previews.is_empty() {
+        return Err(AppError::new(
+            ErrorCode::Internal,
+            "Wait for the preview to finish.",
+            None,
+        ));
+    }
+    drop(active_previews);
+
+    let settings = state.settings.read().await;
+    let cache_dir = if let Some(ref c) = settings.cache_dir {
+        PathBuf::from(c)
+    } else {
+        state.paths.cache_dir.clone()
+    };
     tokio::task::spawn_blocking(move || ff_core::media_cache::clear_cache_dir(&cache_dir))
         .await
         .map_err(|e| AppError::new(ErrorCode::Internal, e.to_string(), None))?
@@ -1057,6 +1391,21 @@ pub async fn render_preview(
     let f_id = file_id.clone();
     let preview_hashes = state.preview_hashes.clone();
 
+    let (preview_frames, thread_limit, effective_cache_dir, cache_limit_bytes) = {
+        let s_guard = state.settings.read().await;
+        let c_dir = if let Some(ref c) = s_guard.cache_dir {
+            PathBuf::from(c)
+        } else {
+            state.paths.cache_dir.clone()
+        };
+        (
+            s_guard.preview_frames,
+            s_guard.thread_limit,
+            c_dir,
+            (s_guard.cache_limit_gb as u64) * 1024 * 1024 * 1024,
+        )
+    };
+
     tauri::async_runtime::spawn(async move {
         let app_prog = app_handle.clone();
         let f_id_prog = f_id.clone();
@@ -1074,6 +1423,8 @@ pub async fn render_preview(
                 &samples,
                 &cache_dir,
                 with_clip,
+                preview_frames,
+                thread_limit,
                 Some(cancel_run),
                 |done, total| {
                     let _ = app_prog.emit(
@@ -1088,6 +1439,8 @@ pub async fn render_preview(
             )
         })
         .await;
+
+        let _ = ff_core::media_cache::evict(&effective_cache_dir, cache_limit_bytes);
 
         match res {
             Ok(Ok(mut preview_result)) => {

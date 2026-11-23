@@ -55,6 +55,7 @@ pub struct PlanCtx<'a> {
     pub reserved_paths: &'a HashSet<PathBuf>,
     pub preview_hash: Option<&'a str>,
     pub temp_jobs_dir: Option<&'a Path>,
+    pub app_settings: Option<&'a crate::types::AppSettings>,
 }
 
 pub fn batch_plan(
@@ -105,7 +106,7 @@ pub fn build_plan(
     file: &FileEntry,
     profile: &ProfileFile,
     settings: &crate::types::ExportSettings,
-    _tools: &ToolsStatus,
+    tools: &ToolsStatus,
     ctx: &PlanCtx,
 ) -> Result<BuiltPlan, AppError> {
     let media = file.media.as_ref().ok_or_else(|| {
@@ -145,18 +146,59 @@ pub fn build_plan(
         dec.color_convert_needed,
     );
 
+    let mut warnings = Vec::new();
+
+    // Resolve encoder from app settings if Auto
+    let mut effective_settings = settings.clone();
+    if effective_settings.encoder == crate::types::EncoderChoice::Auto {
+        if let Some(app_s) = ctx.app_settings {
+            match &app_s.encoder {
+                crate::types::EncoderChoice::Auto => {
+                    effective_settings.encoder = crate::types::EncoderChoice::Cpu;
+                }
+                other => {
+                    effective_settings.encoder = other.clone();
+                }
+            }
+        } else {
+            effective_settings.encoder = crate::types::EncoderChoice::Cpu;
+        }
+    }
+
+    // Verify named encoder
+    if let crate::types::EncoderChoice::Named { ref name } = effective_settings.encoder {
+        let is_passed = tools
+            .encoders
+            .iter()
+            .any(|e| e.name == *name && e.smoke_test == crate::types::SmokeTest::Passed);
+        if !is_passed {
+            warnings.push(format!("{name} isn't available, using the CPU."));
+            effective_settings.encoder = crate::types::EncoderChoice::Cpu;
+        }
+    }
+
     // 4. Output path & name (A10.6)
-    let out_dir = if settings.output_dir.trim().is_empty() {
-        std::path::PathBuf::from(&file.path)
-            .parent()
-            .unwrap_or_else(|| Path::new("."))
-            .to_path_buf()
+    let out_dir = if let Some(ref d) = settings.output_dir {
+        if !d.trim().is_empty() {
+            PathBuf::from(d)
+        } else if let Some(app_s) = ctx.app_settings {
+            PathBuf::from(&app_s.output_dir)
+        } else {
+            PathBuf::from(".")
+        }
+    } else if let Some(app_s) = ctx.app_settings {
+        PathBuf::from(&app_s.output_dir)
     } else {
-        std::path::PathBuf::from(&settings.output_dir)
+        PathBuf::from(".")
     };
 
     let source_path = Path::new(&file.path);
-    let output_path = naming::resolve_output_path(
+    let replace_existing = ctx
+        .app_settings
+        .map(|s| s.replace_existing)
+        .unwrap_or(false);
+
+    let (output_path, replaces_existing) = naming::resolve_output_path(
         &file.name,
         &settings.profile_id,
         tw,
@@ -164,6 +206,7 @@ pub fn build_plan(
         &out_dir,
         source_path,
         ctx.reserved_paths,
+        replace_existing,
     );
 
     let output_name = output_path
@@ -174,21 +217,23 @@ pub fn build_plan(
     let output_part_path = output_path.with_extension("mp4.ffpart");
 
     // 5. Build passes args (COOKBOOK §9 / §10)
+    let thread_limit = ctx.app_settings.map(|s| s.thread_limit).unwrap_or(0);
     let passes = args::build_ffmpeg_args(
         source_path,
         &output_part_path,
         media,
         profile,
-        settings,
+        &effective_settings,
         &dec,
         &filter_graph,
         ctx.temp_jobs_dir,
+        thread_limit,
     );
 
     // 6. Bullets (A10.5)
     let bullets = bullets::generate_bullets(
         dec.mode,
-        settings,
+        &effective_settings,
         media,
         &profile.name,
         (tw, th),
@@ -200,7 +245,6 @@ pub fn build_plan(
     );
 
     // 7. Warnings (e.g. crop percentage)
-    let mut warnings = Vec::new();
     let src_dw = video.display_width;
     let src_dh = video.display_height;
     let shape_differs = (src_dw as f64 / src_dh as f64 - tw as f64 / th as f64).abs() > 0.01;
@@ -224,7 +268,9 @@ pub fn build_plan(
 
     // 9. Settings hash (A10.7)
     let mtime = 0; // Or file metadata mtime
-    let settings_hash = hash::compute_settings_hash(settings, media.size_bytes, mtime);
+    let preview_frames = ctx.app_settings.map(|s| s.preview_frames).unwrap_or(4);
+    let settings_hash =
+        hash::compute_settings_hash(&effective_settings, media.size_bytes, mtime, preview_frames);
 
     let needs_preview =
         settings.enhance.is_some() && ctx.preview_hash.map(|h| h != settings_hash).unwrap_or(true);
@@ -241,6 +287,7 @@ pub fn build_plan(
         settings_hash,
         warnings,
         nothing_to_change: dec.nothing_to_change,
+        replaces_existing,
     };
 
     let expected_codec = if dec.video_copy {
@@ -405,7 +452,7 @@ mod tests {
             force_cfr: false,
             deinterlace: None,
             audio: AudioChoice::Auto,
-            output_dir: std::env::temp_dir().to_string_lossy().to_string(),
+            output_dir: Some(std::env::temp_dir().to_string_lossy().to_string()),
             encoder: EncoderChoice::Auto,
         };
 
@@ -416,6 +463,7 @@ mod tests {
             preview_hash: None,
             reserved_paths: &reserved,
             temp_jobs_dir: None,
+            app_settings: None,
         };
         let plan_no_preview =
             build_plan(&file, profile, &settings, &tools, &ctx_no_preview).unwrap();
@@ -426,6 +474,7 @@ mod tests {
             preview_hash: Some("different_hash"),
             reserved_paths: &reserved,
             temp_jobs_dir: None,
+            app_settings: None,
         };
         let plan_wrong = build_plan(&file, profile, &settings, &tools, &ctx_wrong_preview).unwrap();
         assert!(plan_wrong.summary.needs_preview);
@@ -436,6 +485,7 @@ mod tests {
             preview_hash: Some(&matching_hash),
             reserved_paths: &reserved,
             temp_jobs_dir: None,
+            app_settings: None,
         };
         let plan_matched = build_plan(&file, profile, &settings, &tools, &ctx_matching).unwrap();
         assert!(!plan_matched.summary.needs_preview);
@@ -532,7 +582,7 @@ mod tests {
             force_cfr: false,
             deinterlace: None,
             audio: AudioChoice::Auto,
-            output_dir: std::env::temp_dir().to_string_lossy().to_string(),
+            output_dir: Some(std::env::temp_dir().to_string_lossy().to_string()),
             encoder: EncoderChoice::Auto,
         };
 
@@ -541,6 +591,7 @@ mod tests {
             reserved_paths: &reserved,
             preview_hash: None,
             temp_jobs_dir: None,
+            app_settings: None,
         };
 
         let res = batch_plan(&[f1, f2, f3, f4], &[profile], &settings, &tools, &ctx);
@@ -602,7 +653,7 @@ mod tests {
             force_cfr: false,
             deinterlace: None,
             audio: AudioChoice::Auto,
-            output_dir: std::env::temp_dir().to_string_lossy().to_string(),
+            output_dir: Some(std::env::temp_dir().to_string_lossy().to_string()),
             encoder: EncoderChoice::Auto,
         };
 
@@ -611,6 +662,7 @@ mod tests {
             reserved_paths: &reserved,
             preview_hash: None,
             temp_jobs_dir: None,
+            app_settings: None,
         };
 
         let res = batch_plan(&[f_valid, f_corrupt], &[profile], &settings, &tools, &ctx);
@@ -676,7 +728,7 @@ mod tests {
             force_cfr: false,
             deinterlace: None,
             audio: AudioChoice::Auto,
-            output_dir: std::env::temp_dir().to_string_lossy().to_string(),
+            output_dir: Some(std::env::temp_dir().to_string_lossy().to_string()),
             encoder: EncoderChoice::Auto,
         };
 
@@ -685,11 +737,229 @@ mod tests {
             reserved_paths: &reserved,
             preview_hash: None,
             temp_jobs_dir: None,
+            app_settings: None,
         };
 
         let res = batch_plan(&files, &[prof1, prof2], &settings, &tools, &ctx);
         // 9 valid files * 2 profiles = 18 plans; 1 corrupt file * 2 profiles = 2 skipped items
         assert_eq!(res.plans.len(), 18);
         assert_eq!(res.skipped.len(), 2);
+    }
+
+    #[test]
+    fn plan_uses_app_output_dir_when_none() {
+        let registry = ProfileRegistry::new();
+        let profile = registry.get_profile("youtube-standard").unwrap();
+        let tools = ToolsStatus {
+            ffmpeg: None,
+            ffprobe: None,
+            encoders: Vec::new(),
+            filters: Vec::new(),
+            ok: true,
+            problem: None,
+        };
+        let file = FileEntry {
+            id: "f1".into(),
+            path: "C:\\videos\\f1.mp4".into(),
+            name: "f1.mp4".into(),
+            stem: "f1".into(),
+            size_bytes: 1024,
+            state: FileState::Ready,
+            media: Some(dummy_media()),
+            quality: None,
+            thumb_path: None,
+            poster_path: None,
+            error: None,
+        };
+
+        let mut app_settings = AppSettings::default();
+        app_settings.output_dir = "D:\\AppExportsFolder".into();
+
+        let export_settings = ExportSettings {
+            profile_id: "youtube-standard".into(),
+            action: Action::Optimize,
+            canvas: Canvas::Keep,
+            fit: Fit::Fit,
+            enhance: None,
+            quality: QualityMode::Balanced,
+            video_codec: VideoCodecChoice::H264,
+            force_cfr: false,
+            deinterlace: None,
+            audio: AudioChoice::Auto,
+            output_dir: None, // None -> resolves to app_settings.output_dir
+            encoder: EncoderChoice::Auto,
+        };
+
+        let reserved = HashSet::new();
+        let ctx = PlanCtx {
+            reserved_paths: &reserved,
+            preview_hash: None,
+            temp_jobs_dir: None,
+            app_settings: Some(&app_settings),
+        };
+
+        let plan = build_plan(&file, profile, &export_settings, &tools, &ctx).unwrap();
+        assert!(
+            plan.summary.output_path.starts_with("D:\\AppExportsFolder"),
+            "Output path {} should start with app settings output_dir",
+            plan.summary.output_path
+        );
+    }
+
+    #[test]
+    fn plan_uses_app_encoder_when_auto() {
+        let registry = ProfileRegistry::new();
+        let profile = registry.get_profile("tiktok-vertical").unwrap();
+        let tools = ToolsStatus {
+            ffmpeg: None,
+            ffprobe: None,
+            encoders: vec![crate::types::EncoderInfo {
+                name: "h264_nvenc".into(),
+                kind: crate::types::EncoderKind::Nvenc,
+                codec: "h264".into(),
+                smoke_test: crate::types::SmokeTest::Passed,
+            }],
+            filters: Vec::new(),
+            ok: true,
+            problem: None,
+        };
+        let file = FileEntry {
+            id: "f1".into(),
+            path: "C:\\videos\\f1.mp4".into(),
+            name: "f1.mp4".into(),
+            stem: "f1".into(),
+            size_bytes: 1024,
+            state: FileState::Ready,
+            media: Some(dummy_media()), // 16:9 -> reencode for tiktok-vertical
+            quality: None,
+            thumb_path: None,
+            poster_path: None,
+            error: None,
+        };
+
+        let mut app_settings = AppSettings::default();
+        app_settings.encoder = EncoderChoice::Named {
+            name: "h264_nvenc".into(),
+        };
+
+        let export_settings = ExportSettings {
+            profile_id: "tiktok-vertical".into(),
+            action: Action::Optimize,
+            canvas: Canvas::Ratio9x16,
+            fit: Fit::Fit,
+            enhance: None,
+            quality: QualityMode::Balanced,
+            video_codec: VideoCodecChoice::H264,
+            force_cfr: false,
+            deinterlace: None,
+            audio: AudioChoice::Auto,
+            output_dir: Some("C:\\out".into()),
+            encoder: EncoderChoice::Auto, // Auto in export_settings -> resolves to app_settings.encoder
+        };
+
+        let reserved = HashSet::new();
+        let ctx = PlanCtx {
+            reserved_paths: &reserved,
+            preview_hash: None,
+            temp_jobs_dir: None,
+            app_settings: Some(&app_settings),
+        };
+
+        let plan = build_plan(&file, profile, &export_settings, &tools, &ctx).unwrap();
+        assert!(matches!(
+            plan.summary.mode,
+            PlanMode::Encode | PlanMode::Mixed
+        ));
+        // Verify pass args contain h264_nvenc
+        let pass_has_nvenc = plan
+            .passes
+            .iter()
+            .any(|pass| pass.iter().any(|arg| arg.contains("h264_nvenc")));
+        assert!(
+            pass_has_nvenc,
+            "Passes must use resolved app encoder h264_nvenc"
+        );
+    }
+
+    #[test]
+    fn plan_threads_flag() {
+        let registry = ProfileRegistry::new();
+        let profile = registry.get_profile("tiktok-vertical").unwrap();
+        let tools = ToolsStatus {
+            ffmpeg: None,
+            ffprobe: None,
+            encoders: Vec::new(),
+            filters: Vec::new(),
+            ok: true,
+            problem: None,
+        };
+        let file = FileEntry {
+            id: "f1".into(),
+            path: "C:\\videos\\f1.mp4".into(),
+            name: "f1.mp4".into(),
+            stem: "f1".into(),
+            size_bytes: 1024,
+            state: FileState::Ready,
+            media: Some(dummy_media()),
+            quality: None,
+            thumb_path: None,
+            poster_path: None,
+            error: None,
+        };
+
+        let mut app_settings_6 = AppSettings::default();
+        app_settings_6.thread_limit = 6;
+
+        let export_settings = ExportSettings {
+            profile_id: "tiktok-vertical".into(),
+            action: Action::Optimize,
+            canvas: Canvas::Ratio9x16,
+            fit: Fit::Fit,
+            enhance: None,
+            quality: QualityMode::Balanced,
+            video_codec: VideoCodecChoice::H264,
+            force_cfr: false,
+            deinterlace: None,
+            audio: AudioChoice::Auto,
+            output_dir: Some("C:\\out".into()),
+            encoder: EncoderChoice::Cpu,
+        };
+
+        let reserved = HashSet::new();
+        let ctx_6 = PlanCtx {
+            reserved_paths: &reserved,
+            preview_hash: None,
+            temp_jobs_dir: None,
+            app_settings: Some(&app_settings_6),
+        };
+
+        let plan_6 = build_plan(&file, profile, &export_settings, &tools, &ctx_6).unwrap();
+        let has_threads_6 = plan_6
+            .passes
+            .iter()
+            .any(|pass| pass.windows(2).any(|w| w[0] == "-threads" && w[1] == "6"));
+        assert!(
+            has_threads_6,
+            "Plan with thread_limit=6 must include -threads 6"
+        );
+
+        // When thread_limit is 0 -> no -threads
+        let mut app_settings_0 = AppSettings::default();
+        app_settings_0.thread_limit = 0;
+        let ctx_0 = PlanCtx {
+            reserved_paths: &reserved,
+            preview_hash: None,
+            temp_jobs_dir: None,
+            app_settings: Some(&app_settings_0),
+        };
+        let plan_0 = build_plan(&file, profile, &export_settings, &tools, &ctx_0).unwrap();
+        let has_threads_0 = plan_0
+            .passes
+            .iter()
+            .any(|pass| pass.iter().any(|arg| arg == "-threads"));
+        assert!(
+            !has_threads_0,
+            "Plan with thread_limit=0 must NOT include -threads"
+        );
     }
 }

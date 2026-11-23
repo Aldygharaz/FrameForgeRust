@@ -224,13 +224,42 @@ pub struct AppSettings {
     pub encoder: EncoderChoice,
     pub max_concurrent_jobs: u8,                // 1–3, default 1
     pub thread_limit: u16,                      // 0 = auto
-    pub preview_frames: u8,                     // 4
-    pub default_action: Action,                 // Optimize
+    pub preview_frames: u8,                     // 2, 4, 6, default 4
+    pub default_action: Action,                 // check, optimize, enhance (default: optimize)
     pub ffmpeg_dir_override: Option<String>,
     pub pinned_profiles: Vec<String>,
+    pub disabled_profiles: Vec<String>,
     pub last_profile_id: Option<String>,        // Destination remembered between sessions
     pub cache_limit_gb: u16,                    // default 2
+    pub settings_version: u32,                  // default 1
 }
+pub struct SettingsPatch {
+    pub theme: Option<Theme>,
+    pub output_dir: Option<String>,
+    pub cache_dir: Option<Option<String>>,
+    pub replace_existing: Option<bool>,
+    pub encoder: Option<EncoderChoice>,
+    pub max_concurrent_jobs: Option<u8>,
+    pub thread_limit: Option<u16>,
+    pub preview_frames: Option<u8>,
+    pub default_action: Option<Action>,
+    pub ffmpeg_dir_override: Option<Option<String>>,
+    pub pinned_profiles: Option<Vec<String>>,
+    pub disabled_profiles: Option<Vec<String>>,
+    pub last_profile_id: Option<Option<String>>,
+    pub cache_limit_gb: Option<u16>,
+    pub settings_version: Option<u32>,
+}
+pub struct SettingsState {
+    pub settings: AppSettings,
+    pub cpu_threads: u16,
+    pub cache_bytes: u64,
+    pub output_free_bytes: Option<u64>,
+    pub restart_needed: bool,
+    pub tools_source: ToolsSource,
+    pub corrupt_recovered: bool,
+}
+pub enum ToolsSource { Bundled, Custom, Path }
 pub enum Theme { Dark, Light, System }
 ```
 
@@ -260,7 +289,12 @@ All commands are `async`, return `Result<T, AppError>`, and never block the main
 | `clear_finished` | — | `()` | |
 | `save_report` | `target: ReportTarget, path: String` | `()` | `ReportTarget::File{file_id, profile_id}` (Check action) or `::Job{job_id}`; writes .txt |
 | `reveal_in_folder` | `path` | `()` | uses `tauri-plugin-opener` `reveal_item_in_dir` |
-| `get_settings` / `save_settings` | — / `AppSettings` | `AppSettings` | JSON in app config dir |
+| `get_settings` | — | `SettingsState` | returns settings, cpu_threads, cache_bytes, output_free_bytes, tools_source |
+| `update_settings` | `patch: SettingsPatch` | `SettingsState` | clamps, validates, saves atomically, applies to JobManager |
+| `reset_settings` | — | `SettingsState` | resets to defaults while preserving discovered tools |
+| `reset_ffmpeg_dir` | — | `ToolsStatus` | removes ffmpeg_dir_override and returns to bundled tools |
+| `open_log_folder` | — | `()` | opens log directory via opener |
+| `relaunch` | — | `()` | restarts Tauri process |
 | `import_profile` | `path` | `ProfileSummary` | validates against schema |
 | `export_profile` | `profile_id, path` | `()` | |
 | `set_profile_flags` | `profile_id, enabled: bool, pinned: bool` | `ProfileSummary` | |

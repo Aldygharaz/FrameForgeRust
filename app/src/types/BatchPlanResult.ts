@@ -2,9 +2,4 @@
 import type { BatchSkippedFile } from "./BatchSkippedFile";
 import type { PlanSummary } from "./PlanSummary";
 
-export type BatchPlanResult = {
-  plans: Array<PlanSummary>;
-  skipped: Array<BatchSkippedFile>;
-  remux_count: number;
-  encode_count: number;
-};
+export type BatchPlanResult = { plans: Array<PlanSummary>, skipped: Array<BatchSkippedFile>, remux_count: number, encode_count: number, };

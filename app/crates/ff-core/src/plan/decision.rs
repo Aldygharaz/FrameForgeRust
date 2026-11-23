@@ -208,7 +208,7 @@ mod tests {
             force_cfr: false,
             deinterlace: None,
             audio: AudioChoice::Auto,
-            output_dir: String::new(),
+            output_dir: None,
             encoder: EncoderChoice::Auto,
         }
     }

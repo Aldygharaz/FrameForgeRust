@@ -8,4 +8,4 @@ import type { Fit } from "./Fit";
 import type { QualityMode } from "./QualityMode";
 import type { VideoCodecChoice } from "./VideoCodecChoice";
 
-export type ExportSettings = { profile_id: string, action: Action, canvas: Canvas, fit: Fit, enhance: EnhanceSettings | null, quality: QualityMode, video_codec: VideoCodecChoice, force_cfr: boolean, deinterlace: boolean | null, audio: AudioChoice, output_dir: string, encoder: EncoderChoice, };
+export type ExportSettings = { profile_id: string, action: Action, canvas: Canvas, fit: Fit, enhance: EnhanceSettings | null, quality: QualityMode, video_codec: VideoCodecChoice, force_cfr: boolean, deinterlace: boolean | null, audio: AudioChoice, output_dir: string | null, encoder: EncoderChoice, };

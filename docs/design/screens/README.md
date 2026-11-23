@@ -14,5 +14,9 @@ picture is an illustration (in the app it's a real video frame).
 | 06-empty.png | Empty state |
 | 07-queue-report.png | Queue with the report panel |
 | 08-queue-failed.png | Queue with the failure panel |
+| 09-settings-general.png | Settings › General |
+| 10-settings-performance.png | Settings › Performance (NVENC selected, failed/unavailable encoders disabled) |
+| 11-settings-enhancement.png | Settings › Enhancement |
+| 12-settings-tools.png | Settings › Tools |
 
 Use them for side-by-side checks (UI-SPEC §9). Window height grows in some shots because the page was captured in full.

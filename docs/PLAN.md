@@ -194,6 +194,10 @@ Exit: install & run without a terminal. Covers #1, #22.
 
 ---
 
+## Phase 6B — Settings that actually work (added after review, 2026-11-23)
+
+Guide: `docs/phases/PHASE-6B-SETTINGS.md`. Fixes F1–F14 from the review: load settings at startup, atomic validated saves, bundled FFmpeg used by exports, every setting applied (encoder, threads, replace existing, cache folder + limit, preview frames, default action, profile pins, output folder), Settings screen rebuilt to `docs/design/screens/09–12`. After this phase, rebuild the installer (Phase 7 Step 2) and redo the clean-PC smoke test.
+
 ## Phase 8 (v1.1) — AI upscaling, only after v1.0 is stable
 
 1. `RealEsrganNcnnBackend` implementing `UpscalerBackend` (external `realesrgan-ncnn-vulkan.exe`).
@@ -214,6 +218,9 @@ Copy one per session.
 
 **Phase N (1–7)**
 > Baca GEMINI.md, docs/PROGRESS.md, docs/GEMINI-PLAYBOOK.md, lalu docs/phases/PHASE-N.md dan semua dokumen di bagian "Read first"-nya (PRD, CONTRACTS, ALGORITHMS, UI-SPEC, COOKBOOK). Ikuti "Session start" di PLAYBOOK, lalu kerjakan langkah PHASE-N.md berurutan. Desain sudah final: samakan persis dengan UI-SPEC dan docs/design/screens. Selesai kalau semua tes di "Tests to write" lulus dan self-review PLAYBOOK §5 tercentang. Jangan mulai fase berikutnya. Laporkan pakai template PLAYBOOK §8, tulis ke docs/PROGRESS.md, lalu berhenti.
+
+**Phase 6B (Settings)**
+> Baca GEMINI.md, docs/PROGRESS.md, docs/GEMINI-PLAYBOOK.md, lalu docs/phases/PHASE-6B-SETTINGS.md dan semua dokumen di "Read first"-nya. Mulai dengan membuktikan temuan F1 dan F2 (tes restart dan export tanpa ffmpeg di PATH), lalu kerjakan langkah 1–8 berurutan. Layar Settings harus sama persis dengan docs/design/screens/09–12. Selesai kalau semua tes di bagian 4 lulus, F1–F14 masing-masing sudah diperbaiki + dites (atau dijelaskan kenapa belum), dan self-review PLAYBOOK §5 tercentang. Setelah itu build ulang installer. Laporkan pakai template PLAYBOOK §8, tulis ke docs/PROGRESS.md, lalu berhenti.
 
 **Fix round (setelah direview Bos/Claude)**
 > Baca docs/PROGRESS.md dan catatan review di bawah. Perbaiki hanya poin-poin ini, jalankan ulang tes fase terkait, update PROGRESS.md, lalu laporkan. Catatan review: <tempel di sini>

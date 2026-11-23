@@ -26,7 +26,7 @@ export const defaultExportSettings: ExportSettings = {
   force_cfr: false,
   deinterlace: null,
   audio: { mode: 'auto' },
-  output_dir: '',
+  output_dir: null,
   encoder: { mode: 'auto' },
 };
 
@@ -165,11 +165,18 @@ export const useStore = create<StoreState>((set) => ({
       const newOrder = exists ? state.fileOrder : [...state.fileOrder, file.id];
       const newSelected = state.selectedFileId ?? file.id;
       const newSelectedIds = state.selectedFileIds.length > 0 ? state.selectedFileIds : [newSelected];
+      const initialAction = (!exists && state.appSettings?.default_action)
+        ? state.appSettings.default_action
+        : state.exportSettings.action;
       return {
         files: { ...state.files, [file.id]: file },
         fileOrder: newOrder,
         selectedFileId: newSelected,
         selectedFileIds: newSelectedIds,
+        exportSettings: {
+          ...state.exportSettings,
+          action: initialAction,
+        },
       };
     }),
 
@@ -305,14 +312,7 @@ export const useStore = create<StoreState>((set) => ({
   setPlanSummary: (planSummary) => set({ planSummary }),
   setBatchPlanResult: (batchPlanResult) => set({ batchPlanResult }),
 
-  setAppSettings: (appSettings) =>
-    set((state) => ({
-      appSettings,
-      exportSettings: {
-        ...state.exportSettings,
-        output_dir: state.exportSettings.output_dir || appSettings.output_dir,
-      },
-    })),
+  setAppSettings: (appSettings) => set({ appSettings }),
 
   setPreviewResult: (fileId, result) =>
     set((state) => ({

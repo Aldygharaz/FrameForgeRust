@@ -12,7 +12,9 @@ use crate::error::{AppError, ErrorCode};
 use crate::exec::{run_streaming, ProgressTick, RunError};
 use crate::plan::{build_plan, PlanCtx};
 use crate::profiles::ProfileRegistry;
-use crate::types::{EncoderChoice, ExportSettings, FileEntry, Job, JobState, ValidationResult};
+use crate::types::{
+    AppSettings, EncoderChoice, ExportSettings, FileEntry, Job, JobState, ValidationResult,
+};
 use crate::validate::validate_output;
 
 pub type JobEmitter = Arc<dyn Fn(&Job) + Send + Sync>;
@@ -38,8 +40,9 @@ pub struct JobManager {
     max_concurrent: Arc<AtomicUsize>,
     notify: Arc<Notify>,
     emit: JobEmitter,
-    ffmpeg_path: PathBuf,
-    ffprobe_path: PathBuf,
+    ffmpeg_path: Arc<std::sync::RwLock<PathBuf>>,
+    ffprobe_path: Arc<std::sync::RwLock<PathBuf>>,
+    app_settings: Arc<std::sync::RwLock<AppSettings>>,
     cache_jobs_dir: PathBuf,
 }
 
@@ -58,6 +61,9 @@ impl JobManager {
         let max_concurrent_atomic = Arc::new(AtomicUsize::new(max_concurrent.max(1)));
         let notify = Arc::new(Notify::new());
         let rx_holder = Arc::new(std::sync::Mutex::new(Some(rx)));
+        let ffmpeg_arc = Arc::new(std::sync::RwLock::new(ffmpeg_path));
+        let ffprobe_arc = Arc::new(std::sync::RwLock::new(ffprobe_path));
+        let app_settings_arc = Arc::new(std::sync::RwLock::new(AppSettings::default()));
 
         // If a Tokio runtime is already available on the current thread, start worker immediately.
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
@@ -69,8 +75,9 @@ impl JobManager {
                     let max_clone = max_concurrent_atomic.clone();
                     let notify_clone = notify.clone();
                     let emit_clone = emit.clone();
-                    let ffmpeg_clone = ffmpeg_path.clone();
-                    let ffprobe_clone = ffprobe_path.clone();
+                    let ffmpeg_clone = ffmpeg_arc.clone();
+                    let ffprobe_clone = ffprobe_arc.clone();
+                    let app_settings_clone = app_settings_arc.clone();
                     let cache_dir_clone = cache_jobs_dir.clone();
 
                     handle.spawn(async move {
@@ -83,6 +90,7 @@ impl JobManager {
                             cancels_clone,
                             ffmpeg_clone,
                             ffprobe_clone,
+                            app_settings_clone,
                             cache_dir_clone,
                             emit_clone,
                         )
@@ -101,10 +109,47 @@ impl JobManager {
             max_concurrent: max_concurrent_atomic,
             notify,
             emit,
-            ffmpeg_path,
-            ffprobe_path,
+            ffmpeg_path: ffmpeg_arc,
+            ffprobe_path: ffprobe_arc,
+            app_settings: app_settings_arc,
             cache_jobs_dir,
         }
+    }
+
+    pub fn set_tool_paths(&self, ffmpeg: PathBuf, ffprobe: PathBuf) {
+        if let Ok(mut lock) = self.ffmpeg_path.write() {
+            *lock = ffmpeg;
+        }
+        if let Ok(mut lock) = self.ffprobe_path.write() {
+            *lock = ffprobe;
+        }
+    }
+
+    pub fn get_tool_paths(&self) -> (PathBuf, PathBuf) {
+        let f = self
+            .ffmpeg_path
+            .read()
+            .map(|p| p.clone())
+            .unwrap_or_default();
+        let p = self
+            .ffprobe_path
+            .read()
+            .map(|p| p.clone())
+            .unwrap_or_default();
+        (f, p)
+    }
+
+    pub fn set_app_settings(&self, settings: AppSettings) {
+        if let Ok(mut lock) = self.app_settings.write() {
+            *lock = settings;
+        }
+    }
+
+    pub fn get_app_settings(&self) -> AppSettings {
+        self.app_settings
+            .read()
+            .map(|s| s.clone())
+            .unwrap_or_default()
     }
 
     pub fn set_max_concurrent(&self, max: usize) {
@@ -123,6 +168,7 @@ impl JobManager {
                 let emit_clone = self.emit.clone();
                 let ffmpeg_clone = self.ffmpeg_path.clone();
                 let ffprobe_clone = self.ffprobe_path.clone();
+                let app_settings_clone = self.app_settings.clone();
                 let cache_dir_clone = self.cache_jobs_dir.clone();
 
                 tokio::spawn(async move {
@@ -135,6 +181,7 @@ impl JobManager {
                         cancels_clone,
                         ffmpeg_clone,
                         ffprobe_clone,
+                        app_settings_clone,
                         cache_dir_clone,
                         emit_clone,
                     )
@@ -152,8 +199,9 @@ impl JobManager {
         notify: Arc<Notify>,
         jobs: Arc<RwLock<IndexMap<String, Job>>>,
         cancels: Arc<Mutex<HashMap<String, CancellationToken>>>,
-        ffmpeg: PathBuf,
-        ffprobe: PathBuf,
+        ffmpeg: Arc<std::sync::RwLock<PathBuf>>,
+        ffprobe: Arc<std::sync::RwLock<PathBuf>>,
+        app_settings: Arc<std::sync::RwLock<AppSettings>>,
         cache_dir: PathBuf,
         emit: JobEmitter,
     ) {
@@ -181,8 +229,9 @@ impl JobManager {
             let jobs_ref = jobs.clone();
             let cancels_ref = cancels.clone();
             let emit_ref = emit.clone();
-            let ffmpeg_ref = ffmpeg.clone();
-            let ffprobe_ref = ffprobe.clone();
+            let ffmpeg_ref = ffmpeg.read().map(|p| p.clone()).unwrap_or_default();
+            let ffprobe_ref = ffprobe.read().map(|p| p.clone()).unwrap_or_default();
+            let app_settings_ref = app_settings.read().map(|s| s.clone()).unwrap_or_default();
             let cache_dir_ref = cache_dir.clone();
 
             tokio::spawn(async move {
@@ -193,6 +242,7 @@ impl JobManager {
                     cancels_ref,
                     ffmpeg_ref,
                     ffprobe_ref,
+                    app_settings_ref,
                     cache_dir_ref,
                     emit_ref,
                 )
@@ -207,7 +257,7 @@ impl JobManager {
         profile_registry: &ProfileRegistry,
         settings: ExportSettings,
     ) -> Result<Job, AppError> {
-        self.enqueue_with_preview(file, profile_registry, settings, None)
+        self.enqueue_with_preview(file, profile_registry, settings, None, None)
             .await
     }
 
@@ -217,6 +267,7 @@ impl JobManager {
         profile_registry: &ProfileRegistry,
         settings: ExportSettings,
         preview_hash: Option<&str>,
+        app_settings: Option<&crate::types::AppSettings>,
     ) -> Result<Job, AppError> {
         self.ensure_worker_started();
         let profile = profile_registry
@@ -250,21 +301,26 @@ impl JobManager {
         let temp_job_id = uuid::Uuid::new_v4().to_string();
         let job_tmp_dir = self.cache_jobs_dir.join(&temp_job_id);
 
+        let cur_settings = self.get_app_settings();
+        let effective_settings = app_settings.unwrap_or(&cur_settings);
+
         let plan_ctx = PlanCtx {
             reserved_paths: &reserved_paths,
             preview_hash,
             temp_jobs_dir: Some(&job_tmp_dir),
+            app_settings: Some(effective_settings),
         };
 
+        let (cur_ffmpeg, cur_ffprobe) = self.get_tool_paths();
         let tools = crate::types::ToolsStatus {
             ffmpeg: Some(crate::types::ToolInfo {
-                path: self.ffmpeg_path.to_string_lossy().to_string(),
+                path: cur_ffmpeg.to_string_lossy().to_string(),
                 version: "7.0".into(),
                 is_master_build: false,
                 configuration: String::new(),
             }),
             ffprobe: Some(crate::types::ToolInfo {
-                path: self.ffprobe_path.to_string_lossy().to_string(),
+                path: cur_ffprobe.to_string_lossy().to_string(),
                 version: "7.0".into(),
                 is_master_build: false,
                 configuration: String::new(),
@@ -380,12 +436,14 @@ impl JobManager {
         guard.values().cloned().collect()
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn run_job(
         job_id: String,
         jobs: Arc<RwLock<IndexMap<String, Job>>>,
         cancels: Arc<Mutex<HashMap<String, CancellationToken>>>,
         ffmpeg: PathBuf,
         ffprobe: PathBuf,
+        app_settings: AppSettings,
         cache_dir: PathBuf,
         emit: JobEmitter,
     ) {
@@ -473,6 +531,7 @@ impl JobManager {
             reserved_paths: &reserved,
             preview_hash: None,
             temp_jobs_dir: Some(&temp_job_dir),
+            app_settings: Some(&app_settings),
         };
         let dummy_file = FileEntry {
             id: job_copy.file_id.clone(),
@@ -640,6 +699,9 @@ impl JobManager {
         match val_res {
             Ok(report) => {
                 // Rename part file to final output path
+                if final_output.exists() {
+                    let _ = std::fs::remove_file(&final_output);
+                }
                 if let Err(e) = std::fs::rename(&part_output, &final_output) {
                     Self::fail_job(&job_id, &jobs, AppError::from(e), &emit).await;
                     return;
@@ -751,7 +813,7 @@ mod tests {
             force_cfr: false,
             deinterlace: None,
             audio: crate::types::AudioChoice::Auto,
-            output_dir: String::new(),
+            output_dir: None,
             encoder: EncoderChoice::Auto,
         };
         let p = crate::types::PlanSummary {
@@ -766,6 +828,7 @@ mod tests {
             settings_hash: "hash".into(),
             warnings: vec![],
             nothing_to_change: false,
+            replaces_existing: None,
         };
         Job {
             id: "j1".into(),
@@ -799,5 +862,28 @@ mod tests {
 
         // Illegal: Done -> Encoding
         assert!(transition(&mut j, JobState::Encoding).is_err());
+    }
+
+    #[test]
+    fn jobs_use_discovered_tool_paths() {
+        let emit_dummy = Arc::new(|_j: &Job| {});
+        let jm = JobManager::new(
+            2,
+            PathBuf::from("initial/ffmpeg.exe"),
+            PathBuf::from("initial/ffprobe.exe"),
+            std::env::temp_dir().join("ff_test_cache_jobs"),
+            emit_dummy,
+        );
+        let (p1, p2) = jm.get_tool_paths();
+        assert_eq!(p1, PathBuf::from("initial/ffmpeg.exe"));
+        assert_eq!(p2, PathBuf::from("initial/ffprobe.exe"));
+
+        jm.set_tool_paths(
+            PathBuf::from("discovered/ffmpeg.exe"),
+            PathBuf::from("discovered/ffprobe.exe"),
+        );
+        let (p1, p2) = jm.get_tool_paths();
+        assert_eq!(p1, PathBuf::from("discovered/ffmpeg.exe"));
+        assert_eq!(p2, PathBuf::from("discovered/ffprobe.exe"));
     }
 }

@@ -122,7 +122,8 @@ pub struct ExportSettings {
     pub force_cfr: bool,
     pub deinterlace: Option<bool>,
     pub audio: AudioChoice,
-    pub output_dir: String,
+    #[serde(default)]
+    pub output_dir: Option<String>,
     pub encoder: EncoderChoice,
 }
 
@@ -168,4 +169,6 @@ pub struct PlanSummary {
     pub settings_hash: String,
     pub warnings: Vec<String>,
     pub nothing_to_change: bool,
+    #[serde(default)]
+    pub replaces_existing: Option<String>,
 }

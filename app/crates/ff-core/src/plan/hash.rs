@@ -13,9 +13,15 @@ struct CanonicalSettings<'a> {
     quality: &'a crate::types::QualityMode,
     size_bytes: u64,
     video_codec: crate::types::VideoCodecChoice,
+    preview_frames: u8,
 }
 
-pub fn compute_settings_hash(settings: &ExportSettings, size_bytes: u64, mtime: u64) -> String {
+pub fn compute_settings_hash(
+    settings: &ExportSettings,
+    size_bytes: u64,
+    mtime: u64,
+    preview_frames: u8,
+) -> String {
     let canonical = CanonicalSettings {
         canvas: &settings.canvas,
         deinterlace: settings.deinterlace,
@@ -27,6 +33,7 @@ pub fn compute_settings_hash(settings: &ExportSettings, size_bytes: u64, mtime: 
         quality: &settings.quality,
         size_bytes,
         video_codec: settings.video_codec,
+        preview_frames,
     };
 
     let json = serde_json::to_string(&canonical).unwrap_or_default();
@@ -55,21 +62,47 @@ mod tests {
             force_cfr: false,
             deinterlace: None,
             audio: AudioChoice::Auto,
-            output_dir: "C:\\FolderA".into(),
+            output_dir: Some("C:\\FolderA".into()),
             encoder: EncoderChoice::Auto,
         };
 
         let mut s2 = s1.clone();
-        s2.output_dir = "D:\\FolderB".into(); // changing output_dir should NOT change hash
+        s2.output_dir = Some("D:\\FolderB".into()); // changing output_dir should NOT change hash
         s2.encoder = EncoderChoice::Cpu; // changing encoder should NOT change hash
 
-        let h1 = compute_settings_hash(&s1, 12345, 1000);
-        let h2 = compute_settings_hash(&s2, 12345, 1000);
+        let h1 = compute_settings_hash(&s1, 12345, 1000, 4);
+        let h2 = compute_settings_hash(&s2, 12345, 1000, 4);
         assert_eq!(h1, h2);
 
         // changing video codec MUST change hash
         s1.video_codec = VideoCodecChoice::Hevc;
-        let h3 = compute_settings_hash(&s1, 12345, 1000);
+        let h3 = compute_settings_hash(&s1, 12345, 1000, 4);
         assert_ne!(h1, h3);
+    }
+
+    #[test]
+    fn settings_hash_includes_preview_frames() {
+        let s = ExportSettings {
+            profile_id: "youtube-standard".into(),
+            action: Action::Optimize,
+            canvas: Canvas::Keep,
+            fit: Fit::Fit,
+            enhance: None,
+            quality: QualityMode::Balanced,
+            video_codec: VideoCodecChoice::H264,
+            force_cfr: false,
+            deinterlace: None,
+            audio: AudioChoice::Auto,
+            output_dir: None,
+            encoder: EncoderChoice::Auto,
+        };
+
+        let h_4 = compute_settings_hash(&s, 12345, 1000, 4);
+        let h_6 = compute_settings_hash(&s, 12345, 1000, 6);
+        let h_2 = compute_settings_hash(&s, 12345, 1000, 2);
+
+        assert_ne!(h_4, h_6);
+        assert_ne!(h_4, h_2);
+        assert_ne!(h_6, h_2);
     }
 }

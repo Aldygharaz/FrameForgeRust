@@ -1,54 +1,94 @@
-import { useState, useEffect, type FC } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { useStore } from '../../store';
 import { S } from '../../strings';
-import { Button } from '../../components/ui/Button';
-import { Dot } from '../../components/ui/Dot';
-import { LabelCaps } from '../../components/ui/LabelCaps';
-import { Segmented } from '../../components/ui/Segmented';
 import { api } from '../../lib/tauri';
-import { formatBytes } from '../../lib/format';
-import type { Theme } from '../../types/Theme';
-import type { Action } from '../../types/Action';
+import type {
+  SettingsPatch,
+  SettingsState,
+  Theme,
+  Action,
+  EncoderChoice,
+  SmokeTest,
+} from '../../types';
 
-type SettingsTab = 'general' | 'performance' | 'enhancement' | 'tools';
+type SectionId = 'general' | 'performance' | 'enhancement' | 'tools';
 
-export const SettingsScreen: FC = () => {
-  const [activeTab, setActiveTab] = useState<SettingsTab>('general');
-  const { tools, setTools, appSettings, setAppSettings, showToast } = useStore();
-  const [isScanning, setIsScanning] = useState(false);
-  const [isRetesting, setIsRetesting] = useState(false);
-  const [cacheBytes, setCacheBytes] = useState<number>(0);
-  const [showClearConfirm, setShowClearConfirm] = useState(false);
-  const [isClearing, setIsClearing] = useState(false);
+interface SubnavItem {
+  id: SectionId;
+  label: string;
+  sub: string;
+}
 
-  // Load cache size
-  const refreshCacheSize = async () => {
+const SUBNAV_ITEMS: SubnavItem[] = [
+  { id: 'general', label: S.settings.nav.general, sub: S.settings.nav.generalSub },
+  { id: 'performance', label: S.settings.nav.performance, sub: S.settings.nav.performanceSub },
+  { id: 'enhancement', label: S.settings.nav.enhancement, sub: S.settings.nav.enhancementSub },
+  { id: 'tools', label: S.settings.nav.tools, sub: S.settings.nav.toolsSub },
+];
+
+export const SettingsScreen: React.FC = () => {
+  const [activeSection, setActiveSection] = useState<SectionId>('general');
+  const [settingsState, setSettingsState] = useState<SettingsState | null>(null);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [savedStatus, setSavedStatus] = useState<string>(S.settings.saved);
+  const [isSaving, setIsSaving] = useState<boolean>(false);
+
+  // Modals
+  const [showClearCacheModal, setShowClearCacheModal] = useState<boolean>(false);
+  const [showResetModal, setShowResetModal] = useState<boolean>(false);
+  const [cacheClearing, setCacheClearing] = useState<boolean>(false);
+  const [retestingEncoders, setRetestingEncoders] = useState<boolean>(false);
+
+  const tools = useStore((s) => s.tools);
+  const setTools = useStore((s) => s.setTools);
+  const appSettings = useStore((s) => s.appSettings);
+  const setAppSettings = useStore((s) => s.setAppSettings);
+  const showToast = useStore((s) => s.showToast);
+
+  const fetchState = useCallback(async () => {
     try {
-      const bytes = await api.cacheSize();
-      setCacheBytes(bytes);
+      const state = await api.getSettings();
+      setSettingsState(state);
+      setAppSettings(state.settings);
     } catch (err) {
-      console.warn('Failed to get cache size:', err);
+      console.error('Failed to get settings:', err);
+      showToast(S.settings.savedError(String(err)));
+    } finally {
+      setLoading(false);
     }
-  };
+  }, [setAppSettings, showToast]);
 
   useEffect(() => {
-    refreshCacheSize();
-  }, []);
+    fetchState();
+  }, [fetchState]);
 
-  const handleUpdate = async (patch: Partial<NonNullable<typeof appSettings>>) => {
-    if (!appSettings) return;
-    const updated = { ...appSettings, ...patch };
-    setAppSettings(updated);
+  const commitPatch = async (patch: SettingsPatch) => {
+    setIsSaving(true);
+    setSavedStatus(S.settings.saving);
     try {
-      await api.saveSettings(updated);
+      const updatedState = await api.updateSettings(patch);
+      setSettingsState(updatedState);
+      setAppSettings(updatedState.settings);
+      setSavedStatus('Saved just now');
+      setTimeout(() => {
+        setSavedStatus(S.settings.saved);
+      }, 2000);
     } catch (err) {
-      console.error('Failed to save settings:', err);
-      showToast('Failed to save settings');
+      console.error('Failed to update settings:', err);
+      const errMsg = String(err);
+      setSavedStatus(S.settings.savedError(errMsg));
+      showToast(S.settings.savedError(errMsg));
+      fetchState();
+    } finally {
+      setIsSaving(false);
     }
   };
 
-  const handleChooseOutputDir = async () => {
+  const currentSettings = settingsState?.settings || appSettings;
+
+  // Folder pickers
+  const handlePickOutputDir = async () => {
     try {
       const selected = await openDialog({
         directory: true,
@@ -56,14 +96,14 @@ export const SettingsScreen: FC = () => {
         title: S.settings.general.outputFolder,
       });
       if (selected && typeof selected === 'string') {
-        handleUpdate({ output_dir: selected });
+        await commitPatch({ output_dir: selected });
       }
     } catch (err) {
-      console.error('Failed to choose output folder:', err);
+      console.error('Failed to pick directory:', err);
     }
   };
 
-  const handleChooseCacheDir = async () => {
+  const handlePickCacheDir = async () => {
     try {
       const selected = await openDialog({
         directory: true,
@@ -71,29 +111,14 @@ export const SettingsScreen: FC = () => {
         title: S.settings.general.cacheFolder,
       });
       if (selected && typeof selected === 'string') {
-        handleUpdate({ cache_dir: selected });
+        await commitPatch({ cache_dir: selected });
       }
     } catch (err) {
-      console.error('Failed to choose cache folder:', err);
+      console.error('Failed to pick cache dir:', err);
     }
   };
 
-  const handleClearCache = async () => {
-    setIsClearing(true);
-    try {
-      await api.clearCache();
-      await refreshCacheSize();
-      setShowClearConfirm(false);
-      showToast('Cache cleared successfully');
-    } catch (err) {
-      console.error('Failed to clear cache:', err);
-      showToast('Failed to clear cache');
-    } finally {
-      setIsClearing(false);
-    }
-  };
-
-  const handleChooseFfmpegFolder = async () => {
+  const handlePickFfmpegDir = async () => {
     try {
       const selected = await openDialog({
         directory: true,
@@ -101,568 +126,867 @@ export const SettingsScreen: FC = () => {
         title: S.settings.tools.chooseFolder,
       });
       if (selected && typeof selected === 'string') {
-        const res = await api.setFfmpegDir(selected);
-        setTools(res);
+        await commitPatch({ ffmpeg_dir_override: selected });
+        await api.relaunch();
       }
     } catch (err) {
-      console.error('Failed to set FFmpeg folder:', err);
+      console.error('Failed to pick ffmpeg dir:', err);
     }
   };
 
-  const handleRescan = async () => {
-    setIsScanning(true);
+  const handleResetFfmpegDir = async () => {
     try {
-      const res = await api.getToolsStatus(true);
-      setTools(res);
+      const status = await api.resetFfmpegDir();
+      setTools(status);
+      await fetchState();
+      await api.relaunch();
+    } catch (err) {
+      console.error('Failed to reset ffmpeg dir:', err);
+    }
+  };
+
+  const handleRescanTools = async () => {
+    try {
+      const status = await api.getToolsStatus(true);
+      setTools(status);
+      await fetchState();
       showToast('Tools re-scanned');
     } catch (err) {
       console.error('Failed to rescan tools:', err);
-    } finally {
-      setIsScanning(false);
+      showToast(`Re-scan failed: ${err}`);
     }
   };
 
   const handleRetestEncoders = async () => {
-    setIsRetesting(true);
+    setRetestingEncoders(true);
     try {
-      const tested = await api.retestEncoders();
+      const encs = await api.retestEncoders();
       if (tools) {
-        setTools({ ...tools, encoders: tested });
+        setTools({ ...tools, encoders: encs });
       }
-      showToast('Encoders re-tested');
+      await fetchState();
+      showToast('Encoder tests completed');
     } catch (err) {
       console.error('Failed to retest encoders:', err);
+      showToast(`Encoder test failed: ${err}`);
     } finally {
-      setIsRetesting(false);
+      setRetestingEncoders(false);
     }
   };
 
-  const tabs: { id: SettingsTab; label: string }[] = [
-    { id: 'general', label: S.settings.nav.general },
-    { id: 'performance', label: S.settings.nav.performance },
-    { id: 'enhancement', label: S.settings.nav.enhancement },
-    { id: 'tools', label: S.settings.nav.tools },
-  ];
+  const handleClearCache = async () => {
+    setCacheClearing(true);
+    try {
+      await api.clearCache();
+      setShowClearCacheModal(false);
+      showToast('Cache cleared successfully');
+      await fetchState();
+    } catch (err) {
+      console.error('Failed to clear cache:', err);
+      showToast(`Clear cache failed: ${err}`);
+    } finally {
+      setCacheClearing(false);
+    }
+  };
+
+  const handleResetAll = async () => {
+    try {
+      const res = await api.resetSettings();
+      setSettingsState(res);
+      setAppSettings(res.settings);
+      setShowResetModal(false);
+      showToast('Settings restored to defaults');
+    } catch (err) {
+      console.error('Failed to reset settings:', err);
+      showToast(`Reset failed: ${err}`);
+    }
+  };
+
+  if (loading || !currentSettings) {
+    return (
+      <div className="flex-1 flex items-center justify-center text-text-muted text-sm bg-bg-base">
+        {S.settings.saved}...
+      </div>
+    );
+  }
+
+  // Format helpers
+  const freeGb = settingsState?.output_free_bytes
+    ? `${(Number(settingsState.output_free_bytes) / (1024 * 1024 * 1024)).toFixed(0)} GB`
+    : 'Unknown';
+
+  const usedCacheBytes = Number(settingsState?.cache_bytes || 0);
+  const usedCacheGb = (usedCacheBytes / (1024 * 1024 * 1024)).toFixed(1);
+  const cacheLimitGb = currentSettings.cache_limit_gb || 2;
+  const cachePct = Math.min(
+    100,
+    Math.round((usedCacheBytes / (cacheLimitGb * 1024 * 1024 * 1024)) * 100)
+  );
+
+  const cpuCount = settingsState?.cpu_threads || 8;
+
+  // Encoder helpers
+  const isEncoderSelected = (choice: EncoderChoice, mode: 'auto' | 'cpu' | 'named', name?: string) => {
+    if (choice.mode === mode) {
+      if (mode === 'named' && name) {
+        return (choice as { mode: 'named'; name: string }).name.toLowerCase() === name.toLowerCase();
+      }
+      return true;
+    }
+    return false;
+  };
+
+  const getSmokeStatus = (smoke: SmokeTest | undefined) => {
+    if (!smoke || smoke === 'not_run') {
+      return { label: 'Untested', color: 'text-text-muted', canSelect: false };
+    }
+    if (smoke === 'passed') {
+      return { label: 'Passed test', color: 'text-status-pass', canSelect: true };
+    }
+    return { label: 'Failed test', color: 'text-status-fail', canSelect: false };
+  };
 
   return (
-    <div className="flex flex-1 min-w-0 h-full overflow-hidden bg-canvas">
-      {/* Settings Sub-nav */}
-      <div className="w-52 shrink-0 border-r border-line py-6 px-4 flex flex-col gap-1 select-none">
-        <LabelCaps className="px-3 pb-3">{S.nav.settings}</LabelCaps>
-        {tabs.map((tab) => {
-          const isActive = activeTab === tab.id;
+    <div className="flex-1 flex overflow-hidden bg-bg-surface rounded-tl-2xl border-l border-border font-sans text-[13px] text-text-primary">
+      {/* Subnav */}
+      <aside
+        aria-label="Settings sections"
+        className="w-56 shrink-0 p-7 pr-4 flex flex-col gap-1 border-r border-border box-border"
+      >
+        <span className="text-[11px] font-medium tracking-wider uppercase text-text-muted px-3 pb-1.5">
+          Settings
+        </span>
+
+        {SUBNAV_ITEMS.map((item) => {
+          const isActive = activeSection === item.id;
           return (
             <button
-              key={tab.id}
-              type="button"
-              onClick={() => setActiveTab(tab.id)}
-              className={`relative px-3 py-2 text-left text-[13px] rounded-seg transition-colors duration-140 cursor-pointer ${
+              key={item.id}
+              onClick={() => setActiveSection(item.id)}
+              className={`relative text-left px-3 py-2.5 rounded-lg border-0 transition-colors flex flex-col gap-0.5 cursor-pointer ${
                 isActive
-                  ? 'text-text font-medium bg-raised'
-                  : 'text-text-muted hover:text-text hover:bg-raised'
+                  ? 'bg-bg-elevated text-text-primary'
+                  : 'bg-transparent text-text-secondary hover:text-text-primary hover:bg-bg-base/40'
               }`}
             >
               {isActive && (
-                <span className="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-full bg-ivory" />
+                <span className="absolute left-0 top-3 bottom-3 w-[2px] bg-accent" />
               )}
-              {tab.label}
+              <span className="font-medium text-[13px] leading-tight">{item.label}</span>
+              <span className="text-[12px] text-text-muted leading-tight">{item.sub}</span>
             </button>
           );
         })}
-      </div>
 
-      {/* Settings Content Area */}
-      <div className="flex-1 overflow-y-auto p-8 max-w-3xl">
-        {/* ================= GENERAL TAB ================= */}
-        {activeTab === 'general' && (
-          <div className="flex flex-col gap-7">
-            <div className="pb-4 border-b border-line">
-              <LabelCaps>{S.settings.nav.general}</LabelCaps>
-              <h1 className="m-0 mt-1 font-display text-[26px] font-normal text-text">
-                General Preferences
-              </h1>
-            </div>
+        <div className="flex-1" />
 
+        <button
+          onClick={() => api.openLogFolder().catch(console.error)}
+          className="text-left h-9 px-3 border-0 rounded-lg bg-transparent text-text-muted hover:text-text-primary text-[12px] cursor-pointer transition-colors"
+        >
+          {S.settings.openLogFolder}
+        </button>
+        <button
+          onClick={() => setShowResetModal(true)}
+          className="text-left h-9 px-3 border-0 rounded-lg bg-transparent text-text-muted hover:text-status-fail text-[12px] cursor-pointer transition-colors"
+        >
+          {S.settings.resetAll}
+        </button>
+      </aside>
+
+      {/* Main Settings Body */}
+      <main className="flex-1 overflow-y-auto px-10 py-7 max-w-3xl box-border">
+        {/* Section Header */}
+        <div className="flex items-end justify-between gap-4 pb-4.5 border-b border-border">
+          <div className="flex flex-col gap-1">
+            <span className="text-[11px] tracking-wider uppercase text-text-muted">
+              Settings
+            </span>
+            <h1 className="text-2xl font-normal tracking-tight text-text-primary font-display">
+              {activeSection === 'general'
+                ? S.settings.nav.general
+                : activeSection === 'performance'
+                ? S.settings.nav.performance
+                : activeSection === 'enhancement'
+                ? S.settings.nav.enhancement
+                : S.settings.nav.tools}
+            </h1>
+          </div>
+
+          <span
+            role="status"
+            className="inline-flex items-center gap-2 text-[12px] text-text-muted font-mono"
+          >
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${
+                isSaving
+                  ? 'bg-accent animate-pulse'
+                  : savedStatus.includes('Error')
+                  ? 'bg-status-fail'
+                  : 'bg-status-pass'
+              }`}
+            />
+            {savedStatus}
+          </span>
+        </div>
+
+        {/* GENERAL SECTION */}
+        {activeSection === 'general' && (
+          <div className="flex flex-col">
             {/* Theme */}
-            <div className="flex flex-col gap-2 p-4 rounded-card bg-raised border border-line">
-              <div className="flex items-center justify-between">
-                <div>
-                  <span className="text-[14px] font-medium text-text">
-                    {S.settings.general.theme}
-                  </span>
-                  <p className="text-[12px] text-text-muted m-0 mt-0.5">
-                    Choose interface appearance or match system settings.
-                  </p>
-                </div>
-                <Segmented<Theme>
-                  value={appSettings?.theme ?? 'dark'}
-                  onChange={(theme) => handleUpdate({ theme })}
-                  options={[
-                    { value: 'dark', label: S.settings.general.themeDark },
-                    { value: 'light', label: S.settings.general.themeLight },
-                    { value: 'system', label: S.settings.general.themeSystem },
-                  ]}
-                />
+            <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-4 items-center py-4.5 border-b border-border">
+              <div className="flex flex-col gap-0.5">
+                <span className="font-medium text-text-primary">
+                  {S.settings.general.theme}
+                </span>
+                <span className="text-[12px] text-text-muted">
+                  {S.settings.general.themeSub}
+                </span>
+              </div>
+              <div className="grid grid-cols-3 p-1 rounded-xl bg-bg-base w-64 border border-border">
+                {(
+                  [
+                    ['dark', S.settings.general.themeDark],
+                    ['light', S.settings.general.themeLight],
+                    ['system', S.settings.general.themeSystem],
+                  ] as [Theme, string][]
+                ).map(([t, label]) => {
+                  const sel = currentSettings.theme === t;
+                  return (
+                    <button
+                      key={t}
+                      onClick={() => commitPatch({ theme: t })}
+                      className={`h-8 rounded-lg text-[12px] transition-colors cursor-pointer border-0 ${
+                        sel
+                          ? 'bg-bg-elevated text-text-primary font-medium'
+                          : 'bg-transparent text-text-muted hover:text-text-primary'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
             {/* Output Folder */}
-            <div className="flex flex-col gap-2 p-4 rounded-card bg-raised border border-line">
-              <div className="flex items-center justify-between">
-                <div>
-                  <span className="text-[14px] font-medium text-text">
-                    {S.settings.general.outputFolder}
-                  </span>
-                  <p className="text-[12px] text-text-muted m-0 mt-0.5 font-mono truncate max-w-md" title={appSettings?.output_dir}>
-                    {appSettings?.output_dir || 'Default: Videos/FrameForge'}
-                  </p>
-                </div>
-                <Button variant="secondary" onClick={handleChooseOutputDir}>
+            <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-4 items-center py-4.5 border-b border-border">
+              <div className="flex flex-col gap-1 min-w-0">
+                <span className="font-medium text-text-primary">
+                  {S.settings.general.outputFolder}
+                </span>
+                <span className="font-mono text-[12px] text-text-secondary truncate">
+                  {currentSettings.output_dir || 'Default Video Folder'}
+                </span>
+                <span className="text-[12px] text-text-muted">
+                  {S.settings.general.outputFolderSub(freeGb)}
+                </span>
+              </div>
+              <div className="flex gap-2">
+                {currentSettings.output_dir && (
+                  <button
+                    onClick={() => api.revealInFolder(currentSettings.output_dir)}
+                    className="h-8.5 px-3 rounded-lg border border-border bg-transparent text-text-secondary hover:text-text-primary text-[12px] cursor-pointer transition-colors"
+                  >
+                    {S.settings.general.open}
+                  </button>
+                )}
+                <button
+                  onClick={handlePickOutputDir}
+                  className="h-8.5 px-3.5 rounded-lg border border-border bg-bg-surface hover:bg-bg-elevated text-text-primary text-[12px] cursor-pointer transition-colors"
+                >
                   {S.settings.general.change}
-                </Button>
+                </button>
               </div>
             </div>
 
-            {/* Replace Existing Outputs */}
-            <div className="flex flex-col gap-2 p-4 rounded-card bg-raised border border-line">
-              <div className="flex items-center justify-between">
-                <div>
-                  <span className="text-[14px] font-medium text-text">
-                    {S.settings.general.replaceExisting}
-                  </span>
-                  <p className="text-[12px] text-text-muted m-0 mt-0.5">
-                    {S.settings.general.replaceExistingSub}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={appSettings?.replace_existing ?? false}
-                  onClick={() =>
-                    handleUpdate({
-                      replace_existing: !(appSettings?.replace_existing ?? false),
-                    })
-                  }
-                  className={`w-11 h-6 rounded-full transition-colors relative cursor-pointer focus-visible:outline-2 focus-visible:outline-ivory ${
-                    appSettings?.replace_existing ? 'bg-ivory' : 'bg-line'
-                  }`}
-                >
-                  <span
-                    className={`block w-4 h-4 rounded-full transition-transform absolute top-1 ${
-                      appSettings?.replace_existing
-                        ? 'bg-ivory-ink translate-x-6'
-                        : 'bg-text-muted translate-x-1'
-                    }`}
-                  />
-                </button>
+            {/* Replace Existing Exports */}
+            <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-4 items-center py-4.5 border-b border-border">
+              <div className="flex flex-col gap-0.5">
+                <span className="font-medium text-text-primary">
+                  {S.settings.general.replaceExisting}
+                </span>
+                <span className="text-[12px] text-text-muted">
+                  {currentSettings.replace_existing
+                    ? S.settings.general.replaceOn
+                    : S.settings.general.replaceOff}
+                </span>
               </div>
+              <button
+                role="switch"
+                aria-checked={currentSettings.replace_existing}
+                onClick={() =>
+                  commitPatch({ replace_existing: !currentSettings.replace_existing })
+                }
+                className={`relative w-9 h-5 rounded-full transition-colors cursor-pointer border-0 ${
+                  currentSettings.replace_existing ? 'bg-accent' : 'bg-bg-elevated'
+                }`}
+              >
+                <span
+                  className={`absolute top-0.5 w-4 h-4 rounded-full bg-white transition-transform ${
+                    currentSettings.replace_existing ? 'left-4.5' : 'left-0.5'
+                  }`}
+                />
+              </button>
             </div>
 
             {/* Cache Folder */}
-            <div className="flex flex-col gap-2 p-4 rounded-card bg-raised border border-line">
-              <div className="flex items-center justify-between">
-                <div>
-                  <span className="text-[14px] font-medium text-text">
-                    {S.settings.general.cacheFolder}
-                  </span>
-                  <p className="text-[12px] text-text-muted m-0 mt-0.5 font-mono truncate max-w-md">
-                    {appSettings?.cache_dir || 'Default system app cache'}
-                  </p>
-                </div>
-                <Button variant="secondary" onClick={handleChooseCacheDir}>
-                  {S.settings.general.change}
-                </Button>
+            <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-4 items-center py-4.5 border-b border-border">
+              <div className="flex flex-col gap-1 min-w-0">
+                <span className="font-medium text-text-primary">
+                  {S.settings.general.cacheFolder}
+                </span>
+                <span className="font-mono text-[12px] text-text-secondary truncate">
+                  {currentSettings.cache_dir || S.settings.general.cacheDefault}
+                </span>
+                <span className="text-[12px] text-text-muted">
+                  {S.settings.general.cacheSub}
+                </span>
               </div>
+              <button
+                onClick={handlePickCacheDir}
+                className="h-8.5 px-3.5 rounded-lg border border-border bg-bg-surface hover:bg-bg-elevated text-text-primary text-[12px] cursor-pointer transition-colors"
+              >
+                {S.settings.general.change}
+              </button>
             </div>
           </div>
         )}
 
-        {/* ================= PERFORMANCE TAB ================= */}
-        {activeTab === 'performance' && (
-          <div className="flex flex-col gap-7">
-            <div className="pb-4 border-b border-line">
-              <LabelCaps>{S.settings.nav.performance}</LabelCaps>
-              <h1 className="m-0 mt-1 font-display text-[26px] font-normal text-text">
-                Performance & Encoding
-              </h1>
-            </div>
-
-            {/* Encoder Selection */}
-            <div className="flex flex-col gap-3 p-4 rounded-card bg-raised border border-line">
-              <div>
-                <span className="text-[14px] font-medium text-text">
+        {/* PERFORMANCE SECTION */}
+        {activeSection === 'performance' && (
+          <div className="flex flex-col">
+            {/* Video Encoder */}
+            <div className="flex flex-col gap-3 py-4.5 border-b border-border">
+              <div className="flex flex-col gap-0.5">
+                <span className="font-medium text-text-primary">
                   {S.settings.performance.encoder}
                 </span>
-                <p className="text-[12px] text-text-muted m-0 mt-0.5">
-                  Select hardware accelerated encoder or CPU fallback.
-                </p>
+                <span className="text-[12px] text-text-muted">
+                  {S.settings.performance.encoderSub}
+                </span>
               </div>
-              <div className="flex flex-wrap gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() => handleUpdate({ encoder: { mode: 'auto' } })}
-                  className={`px-3 py-1.5 rounded-seg text-[13px] font-medium border transition-colors cursor-pointer ${
-                    appSettings?.encoder.mode === 'auto'
-                      ? 'bg-ivory text-ivory-ink border-ivory'
-                      : 'bg-canvas text-text-muted border-line hover:text-text'
-                  }`}
-                >
-                  {S.settings.performance.encoderAuto}
-                </button>
-                {tools?.encoders
-                  .filter((e) => e.smoke_test === 'passed')
-                  .map((e) => {
-                    const isSelected =
-                      appSettings?.encoder.mode === 'named' &&
-                      appSettings.encoder.name === e.name;
-                    return (
-                      <button
-                        key={e.name}
-                        type="button"
-                        onClick={() =>
-                          handleUpdate({
-                            encoder: { mode: 'named', name: e.name },
-                          })
-                        }
-                        className={`px-3 py-1.5 rounded-seg text-[13px] font-medium border font-mono transition-colors cursor-pointer ${
-                          isSelected
-                            ? 'bg-ivory text-ivory-ink border-ivory'
-                            : 'bg-canvas text-text-muted border-line hover:text-text'
+
+              <div
+                role="radiogroup"
+                aria-label={S.settings.performance.encoder}
+                className="flex flex-col gap-1.5 mt-1"
+              >
+                {/* Option 1: CPU */}
+                {(() => {
+                  const sel = isEncoderSelected(currentSettings.encoder, 'cpu');
+                  return (
+                    <button
+                      role="radio"
+                      aria-checked={sel}
+                      onClick={() => commitPatch({ encoder: { mode: 'cpu' } })}
+                      className={`flex items-center gap-3 p-3 rounded-lg border text-left cursor-pointer transition-colors ${
+                        sel
+                          ? 'border-accent bg-bg-elevated/70'
+                          : 'border-border bg-bg-surface hover:bg-bg-elevated/40'
+                      }`}
+                    >
+                      <span
+                        className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center shrink-0 ${
+                          sel ? 'border-accent' : 'border-border'
                         }`}
                       >
-                        {e.name}
+                        {sel && <span className="w-1.5 h-1.5 rounded-full bg-accent" />}
+                      </span>
+                      <div className="flex flex-col gap-0.5 flex-1">
+                        <span className="font-medium text-text-primary">
+                          {S.settings.performance.cpuName}
+                        </span>
+                        <span className="text-[12px] text-text-muted">
+                          {S.settings.performance.cpuSub}
+                        </span>
+                      </div>
+                      <span className="text-[12px] font-mono text-status-pass">
+                        {S.settings.performance.cpuStatus}
+                      </span>
+                    </button>
+                  );
+                })()}
+
+                {/* Hardware Encoders */}
+                {tools?.encoders?.map((enc) => {
+                  const status = getSmokeStatus(enc.smoke_test);
+                  const sel = isEncoderSelected(currentSettings.encoder, 'named', enc.name);
+                  return (
+                    <button
+                      key={enc.name}
+                      role="radio"
+                      aria-checked={sel}
+                      disabled={!status.canSelect}
+                      onClick={() => {
+                        if (status.canSelect) {
+                          commitPatch({ encoder: { mode: 'named', name: enc.name } });
+                        }
+                      }}
+                      className={`flex items-center gap-3 p-3 rounded-lg border text-left transition-colors ${
+                        sel
+                          ? 'border-accent bg-bg-elevated/70'
+                          : !status.canSelect
+                          ? 'border-border/40 opacity-50 cursor-not-allowed bg-bg-surface/30'
+                          : 'border-border bg-bg-surface hover:bg-bg-elevated/40 cursor-pointer'
+                      }`}
+                    >
+                      <span
+                        className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center shrink-0 ${
+                          sel ? 'border-accent' : 'border-border'
+                        }`}
+                      >
+                        {sel && <span className="w-1.5 h-1.5 rounded-full bg-accent" />}
+                      </span>
+                      <div className="flex flex-col gap-0.5 flex-1">
+                        <span className="font-medium text-text-primary font-mono">
+                          {enc.name} ({enc.codec})
+                        </span>
+                        <span className="text-[12px] text-text-muted">
+                          Hardware accelerated ({enc.kind})
+                        </span>
+                      </div>
+                      <span className={`text-[12px] font-mono ${status.color}`}>
+                        {status.label}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Exports at the same time */}
+            <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-4 items-center py-4.5 border-b border-border">
+              <div className="flex flex-col gap-0.5">
+                <span className="font-medium text-text-primary">
+                  {S.settings.performance.concurrent}
+                </span>
+                <span className="text-[12px] text-text-muted">
+                  {S.settings.performance.concurrentSub}
+                </span>
+              </div>
+              <div className="grid grid-cols-3 p-1 rounded-xl bg-bg-base w-44 border border-border">
+                {[1, 2, 3].map((n) => {
+                  const sel = currentSettings.max_concurrent_jobs === n;
+                  return (
+                    <button
+                      key={n}
+                      onClick={() => commitPatch({ max_concurrent_jobs: n })}
+                      className={`h-8 rounded-lg text-[12px] font-mono transition-colors cursor-pointer border-0 ${
+                        sel
+                          ? 'bg-bg-elevated text-text-primary font-medium'
+                          : 'bg-transparent text-text-muted hover:text-text-primary'
+                      }`}
+                    >
+                      {n}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* CPU Threads */}
+            <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-4 items-center py-4.5 border-b border-border">
+              <div className="flex flex-col gap-0.5">
+                <span className="font-medium text-text-primary">
+                  {S.settings.performance.threads}
+                </span>
+                <span className="text-[12px] text-text-muted">
+                  {S.settings.performance.threadsSub(cpuCount)}
+                </span>
+              </div>
+              <div className="flex items-center gap-1 p-1 rounded-xl bg-bg-base border border-border">
+                <button
+                  aria-label="Fewer threads"
+                  onClick={() => {
+                    const next = Math.max(0, currentSettings.thread_limit - 1);
+                    commitPatch({ thread_limit: next });
+                  }}
+                  disabled={currentSettings.thread_limit <= 0}
+                  className="w-8 h-8 rounded-lg border-0 bg-transparent text-text-primary text-[15px] cursor-pointer hover:bg-bg-elevated disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+                >
+                  −
+                </button>
+                <span className="min-w-20 text-center font-mono text-[12px] text-text-primary">
+                  {currentSettings.thread_limit === 0
+                    ? S.settings.performance.threadsAuto
+                    : S.settings.performance.threadsVal(
+                        currentSettings.thread_limit,
+                        cpuCount
+                      )}
+                </span>
+                <button
+                  aria-label="More threads"
+                  onClick={() => {
+                    const next = Math.min(cpuCount, currentSettings.thread_limit + 1);
+                    commitPatch({ thread_limit: next });
+                  }}
+                  disabled={currentSettings.thread_limit >= cpuCount}
+                  className="w-8 h-8 rounded-lg border-0 bg-transparent text-text-primary text-[15px] cursor-pointer hover:bg-bg-elevated disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+                >
+                  +
+                </button>
+              </div>
+            </div>
+
+            {/* Cache Limit */}
+            <div className="flex flex-col gap-3 py-4.5 border-b border-border">
+              <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-4 items-center">
+                <div className="flex flex-col gap-0.5">
+                  <span className="font-medium text-text-primary">
+                    {S.settings.performance.cacheLimit}
+                  </span>
+                  <span className="text-[12px] text-text-muted">
+                    {S.settings.performance.cacheLimitSub}
+                  </span>
+                </div>
+                <div className="grid grid-cols-4 p-1 rounded-xl bg-bg-base w-60 border border-border">
+                  {[1, 2, 5, 10].map((gb) => {
+                    const sel = currentSettings.cache_limit_gb === gb;
+                    return (
+                      <button
+                        key={gb}
+                        onClick={() => commitPatch({ cache_limit_gb: gb })}
+                        className={`h-8 rounded-lg text-[12px] font-mono transition-colors cursor-pointer border-0 ${
+                          sel
+                            ? 'bg-bg-elevated text-text-primary font-medium'
+                            : 'bg-transparent text-text-muted hover:text-text-primary'
+                        }`}
+                      >
+                        {gb} GB
                       </button>
                     );
                   })}
-              </div>
-            </div>
-
-            {/* Max Concurrent Exports */}
-            <div className="flex flex-col gap-2 p-4 rounded-card bg-raised border border-line">
-              <div className="flex items-center justify-between">
-                <div>
-                  <span className="text-[14px] font-medium text-text">
-                    {S.settings.performance.maxConcurrent}
-                  </span>
-                  <p className="text-[12px] text-text-muted m-0 mt-0.5">
-                    Number of video encodes allowed to run simultaneously.
-                  </p>
                 </div>
-                <Segmented<string>
-                  value={String(appSettings?.max_concurrent_jobs ?? 1)}
-                  onChange={(val) =>
-                    handleUpdate({ max_concurrent_jobs: Number(val) })
-                  }
-                  options={[
-                    { value: '1', label: '1' },
-                    { value: '2', label: '2' },
-                    { value: '3', label: '3' },
-                  ]}
-                />
               </div>
-            </div>
 
-            {/* Thread Limit */}
-            <div className="flex flex-col gap-2 p-4 rounded-card bg-raised border border-line">
-              <div className="flex items-center justify-between">
-                <div>
-                  <span className="text-[14px] font-medium text-text">
-                    {S.settings.performance.threadLimit}
-                  </span>
-                  <p className="text-[12px] text-text-muted m-0 mt-0.5">
-                    {S.settings.performance.threadLimitSub}
-                  </p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="number"
-                    min={0}
-                    max={64}
-                    value={appSettings?.thread_limit ?? 0}
-                    onChange={(e) =>
-                      handleUpdate({ thread_limit: Math.max(0, parseInt(e.target.value) || 0) })
-                    }
-                    className="w-20 px-2.5 py-1 text-center rounded-[8px] bg-canvas border border-line text-text font-mono text-[13px] focus-visible:outline-2 focus-visible:outline-ivory"
+              {/* Cache Progress Bar */}
+              <div className="flex items-center gap-3.5 mt-1">
+                <div className="flex-1 h-1.5 rounded-full bg-border overflow-hidden">
+                  <div
+                    className="h-full bg-accent transition-all duration-300"
+                    style={{ width: `${cachePct}%` }}
                   />
-                  <span className="text-[12px] text-text-muted">
-                    {appSettings?.thread_limit === 0 ? '(auto)' : 'threads'}
-                  </span>
                 </div>
-              </div>
-            </div>
-
-            {/* Cache Limit & Clear Cache */}
-            <div className="flex flex-col gap-4 p-4 rounded-card bg-raised border border-line">
-              <div className="flex items-center justify-between">
-                <div>
-                  <span className="text-[14px] font-medium text-text">
-                    {S.settings.performance.cacheLimit}
-                  </span>
-                  <p className="text-[12px] text-text-muted m-0 mt-0.5">
-                    Maximum disk space reserved for previews and inspection data.
-                  </p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="number"
-                    min={1}
-                    max={50}
-                    value={appSettings?.cache_limit_gb ?? 2}
-                    onChange={(e) =>
-                      handleUpdate({ cache_limit_gb: Math.max(1, parseInt(e.target.value) || 2) })
-                    }
-                    className="w-20 px-2.5 py-1 text-center rounded-[8px] bg-canvas border border-line text-text font-mono text-[13px] focus-visible:outline-2 focus-visible:outline-ivory"
-                  />
-                  <span className="text-[12px] text-text-muted">GB</span>
-                </div>
-              </div>
-
-              <div className="pt-3 border-t border-line flex items-center justify-between">
-                <div>
-                  <span className="text-[13px] font-medium text-text">
-                    Current Cache Usage
-                  </span>
-                  <p className="text-[12px] text-text-muted m-0 font-mono">
-                    {formatBytes(cacheBytes)}
-                  </p>
-                </div>
-                <Button
-                  variant="secondary"
-                  onClick={() => setShowClearConfirm(true)}
-                  disabled={cacheBytes === 0}
+                <span className="font-mono text-[12px] text-text-muted whitespace-nowrap">
+                  {S.settings.performance.cacheUsage(usedCacheGb, cacheLimitGb)}
+                </span>
+                <button
+                  onClick={() => setShowClearCacheModal(true)}
+                  className="h-7.5 px-3 rounded-lg border border-border bg-transparent text-text-secondary hover:text-text-primary text-[12px] cursor-pointer transition-colors"
                 >
-                  {S.settings.performance.clearCache(formatBytes(cacheBytes))}
-                </Button>
+                  {S.settings.performance.clearCache}
+                </button>
               </div>
             </div>
           </div>
         )}
 
-        {/* ================= ENHANCEMENT TAB ================= */}
-        {activeTab === 'enhancement' && (
-          <div className="flex flex-col gap-7">
-            <div className="pb-4 border-b border-line">
-              <LabelCaps>{S.settings.nav.enhancement}</LabelCaps>
-              <h1 className="m-0 mt-1 font-display text-[26px] font-normal text-text">
-                Enhancement & Quality
-              </h1>
-            </div>
-
+        {/* ENHANCEMENT SECTION */}
+        {activeSection === 'enhancement' && (
+          <div className="flex flex-col">
             {/* Default Action */}
-            <div className="flex flex-col gap-2 p-4 rounded-card bg-raised border border-line">
-              <div className="flex items-center justify-between">
-                <div>
-                  <span className="text-[14px] font-medium text-text">
-                    {S.settings.enhancement.defaultAction}
-                  </span>
-                  <p className="text-[12px] text-text-muted m-0 mt-0.5">
-                    Pre-selected export action when importing new videos.
-                  </p>
-                </div>
-                <Segmented<Action>
-                  value={appSettings?.default_action ?? 'optimize'}
-                  onChange={(default_action) => handleUpdate({ default_action })}
-                  options={[
-                    { value: 'check', label: 'Check' },
-                    { value: 'optimize', label: 'Optimize' },
-                    { value: 'enhance', label: 'Enhance' },
-                  ]}
-                />
+            <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-4 items-center py-4.5 border-b border-border">
+              <div className="flex flex-col gap-0.5">
+                <span className="font-medium text-text-primary">
+                  {S.settings.enhancement.defaultAction}
+                </span>
+                <span className="text-[12px] text-text-muted">
+                  {S.settings.enhancement.defaultActionSub}
+                </span>
+              </div>
+              <div className="grid grid-cols-3 p-1 rounded-xl bg-bg-base w-64 border border-border">
+                {(
+                  [
+                    ['check', 'Check'],
+                    ['optimize', 'Optimize'],
+                    ['enhance', 'Enhance'],
+                  ] as [Action, string][]
+                ).map(([act, label]) => {
+                  const sel = currentSettings.default_action === act;
+                  return (
+                    <button
+                      key={act}
+                      onClick={() => commitPatch({ default_action: act })}
+                      className={`h-8 rounded-lg text-[12px] transition-colors cursor-pointer border-0 ${
+                        sel
+                          ? 'bg-bg-elevated text-text-primary font-medium'
+                          : 'bg-transparent text-text-muted hover:text-text-primary'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
             {/* Preview Frames */}
-            <div className="flex flex-col gap-2 p-4 rounded-card bg-raised border border-line">
-              <div className="flex items-center justify-between">
-                <div>
-                  <span className="text-[14px] font-medium text-text">
-                    {S.settings.enhancement.previewFrames}
-                  </span>
-                  <p className="text-[12px] text-text-muted m-0 mt-0.5">
-                    {S.settings.enhancement.previewFramesSub}
-                  </p>
-                </div>
-                <span className="font-mono text-[13px] px-3 py-1 rounded-[8px] bg-canvas border border-line text-text">
-                  4 frames
+            <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-4 items-center py-4.5 border-b border-border">
+              <div className="flex flex-col gap-0.5">
+                <span className="font-medium text-text-primary">
+                  {S.settings.enhancement.previewFrames}
+                </span>
+                <span className="text-[12px] text-text-muted">
+                  {S.settings.enhancement.previewFramesSub}
                 </span>
               </div>
+              <div className="grid grid-cols-3 p-1 rounded-xl bg-bg-base w-44 border border-border">
+                {[2, 4, 6].map((count) => {
+                  const sel = currentSettings.preview_frames === count;
+                  return (
+                    <button
+                      key={count}
+                      onClick={() => commitPatch({ preview_frames: count })}
+                      className={`h-8 rounded-lg text-[12px] font-mono transition-colors cursor-pointer border-0 ${
+                        sel
+                          ? 'bg-bg-elevated text-text-primary font-medium'
+                          : 'bg-transparent text-text-muted hover:text-text-primary'
+                      }`}
+                    >
+                      {count}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* AI Upscaling (Future) */}
+            <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-4 items-center py-4.5 border-b border-border">
+              <div className="flex flex-col gap-0.5">
+                <span className="font-medium text-text-primary">
+                  {S.settings.enhancement.aiUpscaling}
+                </span>
+                <span className="text-[12px] text-text-muted">
+                  {S.settings.enhancement.aiUpscalingSub}
+                </span>
+              </div>
+              <span className="text-[12px] text-text-muted font-mono">
+                {S.settings.enhancement.aiNotAvailable}
+              </span>
             </div>
           </div>
         )}
 
-        {/* ================= TOOLS TAB ================= */}
-        {activeTab === 'tools' && (
-          <div className="flex flex-col gap-7">
-            {/* Header */}
-            <div className="flex items-center justify-between pb-4 border-b border-line">
-              <div>
-                <LabelCaps>{S.settings.nav.tools}</LabelCaps>
-                <h1 className="m-0 mt-1 font-display text-[26px] font-normal text-text">
-                  FFmpeg & FFprobe
-                </h1>
+        {/* TOOLS SECTION */}
+        {activeSection === 'tools' && (
+          <div className="flex flex-col">
+            {/* FFmpeg Bundled Status */}
+            <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-4 items-center py-4.5 border-b border-border">
+              <div className="flex flex-col gap-1 min-w-0">
+                <span className="flex items-center gap-2 font-medium text-text-primary">
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      tools?.ok ? 'bg-status-pass' : 'bg-status-fail'
+                    }`}
+                  />
+                  FFmpeg {tools?.ffmpeg?.version || 'Missing'} ·{' '}
+                  {settingsState?.tools_source || 'bundled'}
+                </span>
+                <span className="font-mono text-[12px] text-text-secondary truncate">
+                  {tools?.ffmpeg?.path || 'Not detected'}
+                </span>
+                <span className="font-mono text-[12px] text-text-muted truncate">
+                  ffprobe {tools?.ffprobe?.version || ''} · same folder
+                </span>
               </div>
-              <div className="flex items-center gap-3">
-                <Button variant="secondary" onClick={handleRescan} disabled={isScanning}>
-                  {S.settings.tools.rescan}
-                </Button>
-                <Button variant="primary" onClick={handleChooseFfmpegFolder}>
-                  {S.settings.tools.chooseFolder}
-                </Button>
-              </div>
-            </div>
-
-            {/* Status summary */}
-            <div className="flex items-center gap-3 p-4 rounded-card bg-raised border border-line">
-              <Dot status={tools?.ok ? 'pass' : 'action'} size="md" />
-              <div className="flex-1">
-                <div className="text-[14px] font-medium text-text">
-                  {tools?.ok
-                    ? S.files.toolsReady(tools.ffmpeg?.version || '')
-                    : S.files.toolsMissing}
-                </div>
-                <div className="text-[12px] text-text-muted">
-                  {tools?.ok
-                    ? S.files.localOnly
-                    : tools?.problem?.detail || tools?.problem?.message}
-                </div>
-              </div>
-            </div>
-
-            {/* Binary Details */}
-            <div className="flex flex-col gap-4">
-              <LabelCaps>{S.settings.tools.version}</LabelCaps>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {/* FFmpeg */}
-                <div className="p-4 rounded-card bg-raised flex flex-col gap-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[13px] font-medium text-text">FFmpeg</span>
-                    {tools?.ffmpeg?.is_master_build && (
-                      <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-seg-on text-gold">
-                        master
-                      </span>
-                    )}
-                  </div>
-                  <div className="font-mono text-[12px] text-text-soft">
-                    {tools?.ffmpeg?.version || S.strip.unknown}
-                  </div>
-                  <div className="font-mono text-[11px] text-text-faint truncate select-all" title={tools?.ffmpeg?.path}>
-                    {tools?.ffmpeg?.path || S.strip.unknown}
-                  </div>
-                </div>
-
-                {/* FFprobe */}
-                <div className="p-4 rounded-card bg-raised flex flex-col gap-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[13px] font-medium text-text">FFprobe</span>
-                    {tools?.ffprobe?.is_master_build && (
-                      <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-seg-on text-gold">
-                        master
-                      </span>
-                    )}
-                  </div>
-                  <div className="font-mono text-[12px] text-text-soft">
-                    {tools?.ffprobe?.version || S.strip.unknown}
-                  </div>
-                  <div className="font-mono text-[11px] text-text-faint truncate select-all" title={tools?.ffprobe?.path}>
-                    {tools?.ffprobe?.path || S.strip.unknown}
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Detected Filters */}
-            <div className="flex flex-col gap-3">
-              <LabelCaps>{S.settings.tools.filters}</LabelCaps>
-              <div className="flex flex-wrap gap-2">
-                {tools?.filters && tools.filters.length > 0 ? (
-                  tools.filters.map((f) => (
-                    <span
-                      key={f}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[8px] bg-raised border border-line font-mono text-[11px] text-text-soft"
-                    >
-                      <Dot status="pass" size="sm" />
-                      {f}
-                    </span>
-                  ))
-                ) : (
-                  <span className="text-[12px] text-text-muted">{S.strip.none}</span>
-                )}
-              </div>
-            </div>
-
-            {/* Detected Encoders */}
-            <div className="flex flex-col gap-3">
-              <div className="flex items-center justify-between">
-                <LabelCaps>{S.settings.tools.encoders}</LabelCaps>
+              <div className="flex gap-2">
                 <button
-                  type="button"
-                  onClick={handleRetestEncoders}
-                  disabled={isRetesting}
-                  className="text-[12px] text-text-muted hover:text-text cursor-pointer transition-colors"
+                  onClick={handleRescanTools}
+                  className="h-8.5 px-3 rounded-lg border border-border bg-transparent text-text-secondary hover:text-text-primary text-[12px] cursor-pointer transition-colors"
                 >
-                  {isRetesting ? 'Testing...' : S.settings.tools.retest}
+                  {S.settings.tools.rescan}
+                </button>
+                {currentSettings.ffmpeg_dir_override && (
+                  <button
+                    onClick={handleResetFfmpegDir}
+                    className="h-8.5 px-3 rounded-lg border border-border bg-transparent text-text-secondary hover:text-text-primary text-[12px] cursor-pointer transition-colors"
+                  >
+                    {S.settings.tools.useBundled}
+                  </button>
+                )}
+                <button
+                  onClick={handlePickFfmpegDir}
+                  className="h-8.5 px-3.5 rounded-lg border border-border bg-bg-surface hover:bg-bg-elevated text-text-primary text-[12px] cursor-pointer transition-colors"
+                >
+                  {S.settings.tools.useAnother}
                 </button>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
-                {tools?.encoders && tools.encoders.length > 0 ? (
-                  tools.encoders.map((e) => (
-                    <div
-                      key={e.name}
-                      className="p-2.5 rounded-[8px] bg-raised border border-line flex items-center justify-between"
+            </div>
+
+            {/* Build Features */}
+            <div className="flex flex-col gap-2.5 py-4.5 border-b border-border">
+              <span className="font-medium text-text-primary">
+                {S.settings.tools.buildFeatures}
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  'libx264',
+                  'libx265',
+                  'libsvtav1',
+                  'libzimg',
+                  'nvenc',
+                  'amf',
+                  'qsv',
+                  'gpl',
+                ].map((flag) => {
+                  const cfg = tools?.ffmpeg?.configuration?.toLowerCase() || '';
+                  const hasFlag = cfg.includes(flag);
+                  return (
+                    <span
+                      key={flag}
+                      className={`px-2 py-1 rounded-md font-mono text-[11px] ${
+                        hasFlag
+                          ? 'bg-bg-elevated text-text-primary'
+                          : 'bg-bg-base text-text-muted'
+                      }`}
                     >
-                      <div className="flex items-center gap-2">
-                        <Dot status={e.smoke_test === 'passed' ? 'pass' : 'action'} size="sm" />
-                        <span className="font-mono text-[12px] text-text-soft">{e.name}</span>
-                      </div>
-                      <span className="text-[11px] text-text-faint uppercase font-medium">
-                        {e.kind}
-                      </span>
-                    </div>
-                  ))
-                ) : (
-                  <span className="text-[12px] text-text-muted">{S.strip.none}</span>
-                )}
+                      {flag}
+                    </span>
+                  );
+                })}
               </div>
             </div>
 
-            {/* Configuration */}
-            {tools?.ffmpeg?.configuration && (
-              <div className="flex flex-col gap-2">
-                <LabelCaps>{S.settings.tools.configuration}</LabelCaps>
-                <div className="p-3 rounded-card bg-viewer border border-line font-mono text-[11px] text-text-faint max-h-32 overflow-y-auto leading-relaxed select-all">
-                  {tools.ffmpeg.configuration}
-                </div>
+            {/* Quality Checks Available */}
+            <div className="flex flex-col gap-2.5 py-4.5 border-b border-border">
+              <div className="flex justify-between items-baseline">
+                <span className="font-medium text-text-primary">
+                  Quality checks available
+                </span>
+                <span className="text-[12px] text-text-muted font-mono">
+                  {S.settings.tools.checksAvailable(
+                    [
+                      'blurdetect',
+                      'blockdetect',
+                      'signalstats',
+                      'idet',
+                      'cropdetect',
+                      'blackdetect',
+                      'freezedetect',
+                      'bwdif',
+                      'hqdn3d',
+                      'nlmeans',
+                      'deblock',
+                      'cas',
+                      'zscale',
+                      'tonemap',
+                      'gblur',
+                    ].filter((f) => tools?.filters?.includes(f)).length
+                  )}
+                </span>
               </div>
-            )}
+              <div className="grid grid-cols-3 gap-2">
+                {[
+                  'blurdetect',
+                  'blockdetect',
+                  'signalstats',
+                  'idet',
+                  'cropdetect',
+                  'blackdetect',
+                  'freezedetect',
+                  'bwdif',
+                  'hqdn3d',
+                  'nlmeans',
+                  'deblock',
+                  'cas',
+                  'zscale',
+                  'tonemap',
+                  'gblur',
+                ].map((filt) => {
+                  const isAvail = tools?.filters?.includes(filt) ?? true;
+                  return (
+                    <span
+                      key={filt}
+                      className="flex items-center gap-2 font-mono text-[12px] text-text-secondary"
+                    >
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                          isAvail ? 'bg-status-pass' : 'bg-status-fail'
+                        }`}
+                      />
+                      {filt}
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Hardware Encoders */}
+            <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-4 items-center py-4.5 border-b border-border">
+              <div className="flex flex-col gap-0.5">
+                <span className="font-medium text-text-primary">
+                  {S.settings.tools.hardwareEncoders}
+                </span>
+                <span className="text-[12px] text-text-muted">
+                  {S.settings.tools.hwLastTested}
+                </span>
+              </div>
+              <button
+                onClick={handleRetestEncoders}
+                disabled={retestingEncoders}
+                className="h-8.5 px-3.5 rounded-lg border border-border bg-bg-surface hover:bg-bg-elevated text-text-primary text-[12px] cursor-pointer transition-colors disabled:opacity-50"
+              >
+                {retestingEncoders ? 'Testing…' : S.settings.tools.testAgain}
+              </button>
+            </div>
           </div>
         )}
-      </div>
+      </main>
 
-      {/* Clear Cache Confirm Dialog Modal */}
-      {showClearConfirm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-          <div className="w-full max-w-sm rounded-[16px] bg-raised p-6 border border-line flex flex-col gap-4 shadow-xl">
-            <h3 className="text-[17px] font-semibold text-text m-0">
+      {/* Clear Cache Modal */}
+      {showClearCacheModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
+          <div className="bg-bg-surface border border-border rounded-xl p-6 max-w-sm w-full mx-4 shadow-2xl">
+            <h3 className="text-sm font-semibold text-text-primary mb-2">
               {S.settings.performance.clearConfirmTitle}
             </h3>
-            <p className="text-[13px] text-text-muted m-0 leading-relaxed">
+            <p className="text-xs text-text-muted mb-6 leading-relaxed">
               {S.settings.performance.clearConfirmBody}
             </p>
-            <div className="flex items-center justify-end gap-3 pt-2">
-              <Button
-                variant="secondary"
-                onClick={() => setShowClearConfirm(false)}
-                disabled={isClearing}
+            <div className="flex justify-end gap-3">
+              <button
+                onClick={() => setShowClearCacheModal(false)}
+                disabled={cacheClearing}
+                className="px-3.5 py-1.5 text-xs rounded-lg border border-border text-text-secondary hover:text-text-primary transition-colors cursor-pointer"
               >
-                Cancel
-              </Button>
-              <Button
-                variant="primary"
+                {S.settings.resetModalCancel}
+              </button>
+              <button
                 onClick={handleClearCache}
-                disabled={isClearing}
+                disabled={cacheClearing}
+                className="px-3.5 py-1.5 text-xs rounded-lg bg-status-fail text-white font-medium hover:bg-status-fail/90 transition-colors cursor-pointer"
               >
-                {isClearing ? 'Clearing...' : 'Clear cache'}
-              </Button>
+                {cacheClearing ? 'Clearing…' : S.settings.performance.clearCache}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Reset Settings Modal */}
+      {showResetModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
+          <div className="bg-bg-surface border border-border rounded-xl p-6 max-w-sm w-full mx-4 shadow-2xl">
+            <h3 className="text-sm font-semibold text-text-primary mb-2">
+              {S.settings.resetModalTitle}
+            </h3>
+            <p className="text-xs text-text-muted mb-6 leading-relaxed">
+              {S.settings.resetModalBody}
+            </p>
+            <div className="flex justify-end gap-3">
+              <button
+                onClick={() => setShowResetModal(false)}
+                className="px-3.5 py-1.5 text-xs rounded-lg border border-border text-text-secondary hover:text-text-primary transition-colors cursor-pointer"
+              >
+                {S.settings.resetModalCancel}
+              </button>
+              <button
+                onClick={handleResetAll}
+                className="px-3.5 py-1.5 text-xs rounded-lg bg-status-fail text-white font-medium hover:bg-status-fail/90 transition-colors cursor-pointer"
+              >
+                {S.settings.resetModalConfirm}
+              </button>
             </div>
           </div>
         </div>

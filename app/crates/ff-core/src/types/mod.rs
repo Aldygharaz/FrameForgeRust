@@ -91,5 +91,8 @@ mod tests {
 
         let _ = Theme::export();
         let _ = AppSettings::export();
+        let _ = SettingsPatch::export();
+        let _ = ToolsSource::export();
+        let _ = SettingsState::export();
     }
 }

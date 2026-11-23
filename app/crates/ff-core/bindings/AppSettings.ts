@@ -3,4 +3,4 @@ import type { Action } from "./Action";
 import type { EncoderChoice } from "./EncoderChoice";
 import type { Theme } from "./Theme";
 
-export type AppSettings = { theme: Theme, output_dir: string, cache_dir: string | null, replace_existing: boolean, encoder: EncoderChoice, max_concurrent_jobs: number, thread_limit: number, preview_frames: number, default_action: Action, ffmpeg_dir_override: string | null, pinned_profiles: Array<string>, last_profile_id: string | null, cache_limit_gb: number, };
+export type AppSettings = { theme: Theme, output_dir: string, cache_dir: string | null, replace_existing: boolean, encoder: EncoderChoice, max_concurrent_jobs: number, thread_limit: number, preview_frames: number, default_action: Action, ffmpeg_dir_override: string | null, pinned_profiles: Array<string>, disabled_profiles: Array<string>, last_profile_id: string | null, cache_limit_gb: number, settings_version: number, };
