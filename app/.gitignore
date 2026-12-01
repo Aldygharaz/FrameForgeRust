@@ -28,5 +28,6 @@ target/
 binaries/
 testdata/
 fixtures/
+crates/ff-core/bindings/
 src/types/*.ts.bak
 

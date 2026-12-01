@@ -386,14 +386,21 @@ pub fn format_rule_value(_rule_id: &str, val: &serde_json::Value) -> String {
                 .map(|v| match v {
                     serde_json::Value::String(s) => s.clone(),
                     serde_json::Value::Number(n) => n.to_string(),
+                    serde_json::Value::Object(_) => {
+                        if let Some((w, h)) = crate::profiles::parse_dims(v) {
+                            format!("{w} × {h}")
+                        } else {
+                            v.to_string()
+                        }
+                    }
                     _ => v.to_string(),
                 })
                 .collect();
             items.join(", ")
         }
         serde_json::Value::Object(obj) => {
-            if let (Some(w), Some(h)) = (obj.get("width"), obj.get("height")) {
-                format!("{} × {}", w, h)
+            if let Some((w, h)) = crate::profiles::parse_dims(val) {
+                format!("{w} × {h}")
             } else if let Some(ss) = obj.get("short_side") {
                 format!("Short side ≥ {}", ss)
             } else if let (Some(min), Some(max)) = (obj.get("min"), obj.get("max")) {
@@ -403,5 +410,23 @@ pub fn format_rule_value(_rule_id: &str, val: &serde_json::Value) -> String {
             }
         }
         serde_json::Value::Null => "None".to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn registry_dims_display() {
+        let v = json!([{"aspect": "9:16", "w": 1080, "h": 1920}]);
+        assert_eq!(format_rule_value("dimensions", &v), "1080 × 1920");
+
+        let v_single = json!({"w": 1080, "h": 1920});
+        assert_eq!(format_rule_value("dimensions", &v_single), "1080 × 1920");
+
+        let v_width = json!({"width": 1920, "height": 1080});
+        assert_eq!(format_rule_value("dimensions", &v_width), "1920 × 1080");
     }
 }

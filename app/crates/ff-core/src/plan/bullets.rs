@@ -14,6 +14,7 @@ pub fn generate_bullets(
     audio_copy: bool,
     audio_kbps: u32,
     nothing_to_change: bool,
+    upscale: Option<&crate::types::Upscale>,
 ) -> Vec<String> {
     if nothing_to_change {
         return vec![format!(
@@ -51,7 +52,7 @@ pub fn generate_bullets(
         ));
     }
 
-    // Bullet 2: Canvas or secondary fix
+    // Bullet 2: Canvas, upscale, or secondary fix
     let video = media.video.as_ref();
     let src_dw = video.map(|v| v.display_width).unwrap_or(0);
     let src_dh = video.map(|v| v.display_height).unwrap_or(0);
@@ -60,19 +61,37 @@ pub fn generate_bullets(
     let dims_differ = (src_dw, src_dh) != target_dims;
 
     if mode != PlanMode::Remux && (shape_differs || dims_differ) && src_dw > 0 && src_dh > 0 {
-        let suffix = if shape_differs {
-            match settings.fit {
-                Fit::Fit => ", with bars",
-                Fit::Crop => ", cropped",
-                Fit::Blur => ", blurred background",
+        if let Some(u) = upscale {
+            if shape_differs {
+                let suffix = match settings.fit {
+                    Fit::Fit => ", with bars",
+                    Fit::Crop => ", cropped",
+                    Fit::Blur => ", blurred background",
+                };
+                bullets.push(format!(
+                    "Canvas {} × {}{suffix}",
+                    target_dims.0, target_dims.1
+                ));
             }
+            bullets.push(format!(
+                "Resized {}p → {}p (Lanczos) — no new detail",
+                u.from_short, u.to_short
+            ));
         } else {
-            ""
-        };
-        bullets.push(format!(
-            "Canvas {} × {}{suffix}",
-            target_dims.0, target_dims.1
-        ));
+            let suffix = if shape_differs {
+                match settings.fit {
+                    Fit::Fit => ", with bars",
+                    Fit::Crop => ", cropped",
+                    Fit::Blur => ", blurred background",
+                }
+            } else {
+                ""
+            };
+            bullets.push(format!(
+                "Canvas {} × {}{suffix}",
+                target_dims.0, target_dims.1
+            ));
+        }
     } else if media.faststart == Some(false) {
         bullets.push("Fast start turned on".into());
     } else if deinterlace {
@@ -133,6 +152,7 @@ mod tests {
             audio: crate::types::AudioChoice::Auto,
             output_dir: None,
             encoder: EncoderChoice::Auto,
+            resolution: crate::types::ResolutionChoice::Auto,
         }
     }
 
@@ -151,6 +171,7 @@ mod tests {
             true,
             0,
             false,
+            None,
         );
         assert_eq!(bullets[0], "Remux — video and audio copied as is");
         assert_eq!(bullets[1], "Picture quality identical to the original");
@@ -171,8 +192,71 @@ mod tests {
             true,
             0,
             true,
+            None,
         );
         assert_eq!(bullets.len(), 1);
         assert!(bullets[0].starts_with("Nothing to change"));
+    }
+
+    fn dummy_video(w: u32, h: u32) -> crate::types::VideoInfo {
+        crate::types::VideoInfo {
+            codec: "h264".into(),
+            codec_label: "H.264".into(),
+            profile: None,
+            level: None,
+            width: w,
+            height: h,
+            display_width: w,
+            display_height: h,
+            orientation: if w > h {
+                crate::types::Orientation::Horizontal
+            } else {
+                crate::types::Orientation::Vertical
+            },
+            sar: None,
+            dar_label: None,
+            pix_fmt: None,
+            bit_depth: None,
+            bit_depth_inferred: false,
+            fps_nominal: None,
+            fps_avg: None,
+            is_vfr: None,
+            bitrate: None,
+            bitrate_estimated: false,
+            scan: crate::types::Scan::Progressive,
+            color_range: None,
+            color_primaries: None,
+            color_transfer: None,
+            color_space: None,
+            dynamic_range: crate::types::DynamicRange::Sdr,
+            rotation: 0,
+        }
+    }
+
+    #[test]
+    fn a10_bullets_upscale() {
+        let s = dummy_settings();
+        let mut m = MediaInfo::default();
+        m.video = Some(dummy_video(720, 1280));
+        let up = crate::types::Upscale {
+            from_short: 720,
+            to_short: 1080,
+        };
+        let bullets = generate_bullets(
+            PlanMode::Encode,
+            &s,
+            &m,
+            "TikTok",
+            (1080, 1920),
+            false,
+            false,
+            true,
+            0,
+            false,
+            Some(&up),
+        );
+        assert!(bullets
+            .iter()
+            .any(|b| b == "Resized 720p → 1080p (Lanczos) — no new detail"));
     }
 }

@@ -1,7 +1,9 @@
 pub mod builtin;
+pub mod dims;
 pub mod model;
 pub mod registry;
 
+pub use dims::parse_dims;
 pub use model::*;
 pub use registry::*;
 

@@ -697,7 +697,7 @@ impl JobManager {
         .await;
 
         match val_res {
-            Ok(report) => {
+            Ok(mut report) => {
                 // Rename part file to final output path
                 if final_output.exists() {
                     let _ = std::fs::remove_file(&final_output);
@@ -706,6 +706,7 @@ impl JobManager {
                     Self::fail_job(&job_id, &jobs, AppError::from(e), &emit).await;
                     return;
                 }
+                report.output_path = final_output.to_string_lossy().to_string();
 
                 let has_warnings = report
                     .validation
@@ -815,6 +816,7 @@ mod tests {
             audio: crate::types::AudioChoice::Auto,
             output_dir: None,
             encoder: EncoderChoice::Auto,
+            resolution: crate::types::ResolutionChoice::Auto,
         };
         let p = crate::types::PlanSummary {
             mode: crate::types::PlanMode::Remux,
@@ -829,6 +831,7 @@ mod tests {
             warnings: vec![],
             nothing_to_change: false,
             replaces_existing: None,
+            upscale: None,
         };
         Job {
             id: "j1".into(),

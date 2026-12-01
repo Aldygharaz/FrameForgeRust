@@ -160,21 +160,17 @@ Each rule id has a template in `compat/explain.rs`. Templates are plain English,
 
 ## A10. Plan builder  [`a10_*`]
 
-### A10.1 Target size
+### A10.1 Target size & upscale
 ```
-src = (dw, dh)
-match canvas:
-  Keep      -> target_aspect = src aspect
-  RatioAxB  -> target_aspect = A/B
-  Custom    -> (w, h) given -> done
-dims = profile.recommended_dimensions entry with aspect ≈ target_aspect
-if dims exists:
-    target = dims
-    if canvas == Keep and src short side < dims short side: target = src     // never upscale by default
-else:
-    short = min(src short side, 1080 if target is 9:16/16:9 else src short side)
-    target = dims from short side and aspect, rounded to even
+target_shape = canvas shape (Orig. = source shape)
+match resolution:
+  Auto     -> existing rule (profile recommended_dimensions entry for ratio tiles; never upscale on Orig.)
+  Hd1080   -> short = 1080 ; dims = shape × short, rounded to even
+  Original -> short = src_short ; dims = shape × short, rounded to even
+upscale = if target_short > src_short { Some(Upscale { from_short: src_short, to_short: target_short }) } else { None }
 ```
+- When `upscale` is Some: plan bullet "Resized {from}p → {to}p (Lanczos) — no new detail"; validation note: "Scaled … but no real detail was added."
+- When `upscale` is Some and Clean up is on: filter chain order is deblock/denoise → scale (Lanczos) → `cas` sharpen (A11 order).
 
 ### A10.2 Video: copy or encode
 ```

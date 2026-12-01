@@ -14,6 +14,7 @@ struct CanonicalSettings<'a> {
     size_bytes: u64,
     video_codec: crate::types::VideoCodecChoice,
     preview_frames: u8,
+    resolution: crate::types::ResolutionChoice,
 }
 
 pub fn compute_settings_hash(
@@ -34,6 +35,7 @@ pub fn compute_settings_hash(
         size_bytes,
         video_codec: settings.video_codec,
         preview_frames,
+        resolution: settings.resolution,
     };
 
     let json = serde_json::to_string(&canonical).unwrap_or_default();
@@ -64,6 +66,7 @@ mod tests {
             audio: AudioChoice::Auto,
             output_dir: Some("C:\\FolderA".into()),
             encoder: EncoderChoice::Auto,
+            resolution: crate::types::ResolutionChoice::Auto,
         };
 
         let mut s2 = s1.clone();
@@ -95,6 +98,7 @@ mod tests {
             audio: AudioChoice::Auto,
             output_dir: None,
             encoder: EncoderChoice::Auto,
+            resolution: crate::types::ResolutionChoice::Auto,
         };
 
         let h_4 = compute_settings_hash(&s, 12345, 1000, 4);
@@ -104,5 +108,34 @@ mod tests {
         assert_ne!(h_4, h_6);
         assert_ne!(h_4, h_2);
         assert_ne!(h_6, h_2);
+    }
+
+    #[test]
+    fn settings_hash_includes_resolution() {
+        let mut s = ExportSettings {
+            profile_id: "youtube-standard".into(),
+            action: Action::Optimize,
+            canvas: Canvas::Keep,
+            fit: Fit::Fit,
+            enhance: None,
+            quality: QualityMode::Balanced,
+            video_codec: VideoCodecChoice::H264,
+            force_cfr: false,
+            deinterlace: None,
+            audio: AudioChoice::Auto,
+            output_dir: None,
+            encoder: EncoderChoice::Auto,
+            resolution: crate::types::ResolutionChoice::Auto,
+        };
+
+        let h_auto = compute_settings_hash(&s, 12345, 1000, 4);
+        s.resolution = crate::types::ResolutionChoice::Hd1080;
+        let h_hd = compute_settings_hash(&s, 12345, 1000, 4);
+        s.resolution = crate::types::ResolutionChoice::Original;
+        let h_orig = compute_settings_hash(&s, 12345, 1000, 4);
+
+        assert_ne!(h_auto, h_hd);
+        assert_ne!(h_auto, h_orig);
+        assert_ne!(h_hd, h_orig);
     }
 }

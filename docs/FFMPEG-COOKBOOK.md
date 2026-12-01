@@ -254,7 +254,7 @@ Generate everything from FFmpeg's built-in sources — no downloads. Output to `
 | `blocky.mp4` | 1080p at `-b:v 150k` |
 | `soft.mp4` | 1080p + `gblur=sigma=4` |
 | `black_segment.mp4` | `drawbox=c=black:t=fill:enable='between(t,4,6)'` |
-| `freeze_segment.mp4` | `freezeframes=first=90:last=180:replace=89` |
+| `freeze_segment.mp4` | `freezeframes` needs two inputs: `-filter_complex "[0:v]split[a][b];[a][b]freezeframes=first=90:last=180:replace=89[v]" -map "[v]" -map 1:a` |
 | `letterbox.mp4` | `scale=1920:800,pad=1920:1080:0:140` |
 | `video_only.mp4` | no audio input |
 | `mono_44k.mp4` | sine `sample_rate=44100`, `-ac 1` |

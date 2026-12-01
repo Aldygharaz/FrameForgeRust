@@ -148,7 +148,10 @@ pub struct ExportSettings {
     pub audio: AudioChoice,
     pub output_dir: String,
     pub encoder: EncoderChoice,
+    pub resolution: ResolutionChoice,
 }
+pub enum ResolutionChoice { Auto, Hd1080, Original }
+pub struct Upscale { pub from_short: u32, pub to_short: u32 }
 pub enum Action { Check, Optimize, Enhance }
 pub enum Canvas { Keep, Ratio16x9, Ratio9x16, Ratio1x1, Ratio4x5, Custom { width: u32, height: u32 } }
 pub enum Fit { Fit, Crop, Blur }
@@ -173,6 +176,7 @@ pub struct PlanSummary {
     pub settings_hash: String,                  // used to match previews to settings
     pub warnings: Vec<String>,                  // e.g. "Cuts about 22% of the picture."
     pub nothing_to_change: bool,
+    pub upscale: Option<Upscale>,
 }
 pub enum PlanMode { Remux, Encode, Mixed }      // Mixed = video copy + audio encode (or reverse)
 pub struct SizeEstimate { pub low_bytes: u64, pub high_bytes: u64, pub basis: EstimateBasis }

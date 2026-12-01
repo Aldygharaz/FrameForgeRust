@@ -164,6 +164,11 @@ Padding 24 / 24 / 20, gap 22, flex column; the action buttons stick to the botto
 - When the chosen shape differs from the source: line under the grid (12 muted) "Different shape from the source — the frame is kept whole with bars (Fit). Never stretched." plus a compact 3-option control for Fit / Crop / Blur (same segmented style, 30 px tall). Crop adds "Cuts about {n}% of the picture." in `--warn`.
 - Custom opens two number inputs (W, H) inline: 40 tall, radius 10, bg `--raised`, border `--line`, mono 12; even numbers 144–4096; invalid → border `--action` + message.
 
+### 4.3b Resolution (hidden for Check) — added 2026-11-29
+- Row under the Canvas tiles: label "Resolution" + right mono target size; segmented (30 px) **Auto · HD 1080p · Original**.
+- When the plan upscales: muted line "From {from}p. Fits the platform's HD size — a resize can't add real detail." + text button "Add Clean up" when Action isn't Enhance.
+- Behavior: PHASE-6C-HD-AND-FIXES.md §2–3.
+
 ### 4.4 Clean up (Enhance only)
 - Header: label "Clean up" + right "deblock · denoise · sharpen" (12 muted; reflects the actual chain).
 - Segmented Low / Medium / High. "Advanced" disclosure (text button) reveals per-step toggles (Deblock, Denoise fast/HQ, Sharpen) — Phase 5.

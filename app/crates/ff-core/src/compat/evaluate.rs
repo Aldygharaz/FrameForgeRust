@@ -172,8 +172,7 @@ fn eval_recommended_dimensions(
         return (RawResult::Unknown, Some(actual_str), None);
     };
 
-    let tw = target.get("w").and_then(|x| x.as_u64()).unwrap_or(0) as u32;
-    let th = target.get("h").and_then(|x| x.as_u64()).unwrap_or(0) as u32;
+    let (tw, th) = crate::profiles::parse_dims(target).unwrap_or((0, 0));
     let target_short = tw.min(th);
     let expected_str = format!("{tw} × {th}");
 

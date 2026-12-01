@@ -112,4 +112,23 @@ This checklist verifies that the packaged installer runs autonomously on a fresh
 | **6. Enhancement Flow** | Select a video, open **Enhance** drawer, click **Clean Up (Low)** | Previews 4 split-screen picks comparing original vs enhanced frames; generates comparison clip; clicking **Export to Queue** encodes and marks `Verified`. | Pending Bos Run |
 | **7. Uninstallation** | Run uninstaller from Windows Settings -> Installed Apps | Removes application folder cleanly without leaving stray runtime files. Preserves user outputs in `Videos\FrameForge\`. | Pending Bos Run |
 
+---
+
+## 5. Phase 6C HD Output & Final Fixes Verification (2026-11-29)
+
+- **Installer Path:** `app/target/release/bundle/nsis/FrameForge_0.1.0_x64-setup.exe`
+- **File Size:** `130,740,554 bytes` (124.68 MiB)
+- **SHA-256 Checksum:** `4077732F047FC3882975D80BD55C55BAD676903917A7B165027E834554CCE0F3`
+- **Verification Summary (H1–H9):**
+  - **H1 (P0):** `compute_target_size` accurately parses profile recommended dimensions (`{"w", "h"}` and `{"width", "height"}`) via `profiles::dims::parse_dims`. Tested: 720p TikTok 9:16 resolves to 1080×1920.
+  - **H2 (P1):** Profile rules table formats recommended dimensions as `"1080 × 1920"` instead of raw JSON.
+  - **H3 (P1):** Added `ResolutionChoice` (`Auto`, `Hd1080`, `Original`) and `Upscale` structs; frontend CanvasSection renders 30px segmented control with live mono size display and upscale notice with "Add Clean up" button.
+  - **H4 (P1):** Installer rebuilt with all Phase 6B + 6C fixes, including sidecar tool detection and atomic settings.
+  - **H5 (P2):** `settings_atomic_save` test hardened with `thread_limit = 1` avoiding CPU count clamping failures on low-core environments.
+  - **H6 (P2):** Probed faststart verification asserts `faststart.is_some()`.
+  - **H7 (P2):** Missing testdata in ignored integration tests now panics with explicit message `"testdata directory not found, run scripts/gen-testmedia.ps1 first"`.
+  - **H8 (P2):** Archived legacy `crates/ff-core/bindings/` to `old usang/2026-11-29/`, added to `.gitignore`.
+  - **H9 (P2):** Updated `docs/PROGRESS.md` status table.
+
+
 

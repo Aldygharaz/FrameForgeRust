@@ -4,6 +4,7 @@ import { S } from '../../strings';
 import { LabelCaps } from '../../components/ui/LabelCaps';
 import type { Canvas } from '../../types/Canvas';
 import type { Fit } from '../../types/Fit';
+import type { ResolutionChoice } from '../../types/ResolutionChoice';
 
 interface CanvasOption {
   id: Canvas['type'];
@@ -20,12 +21,22 @@ const CANVAS_OPTIONS: CanvasOption[] = [
   { id: 'custom', label: S.output.custom, ariaLabel: 'Custom resolution' },
 ];
 
+const RESOLUTION_OPTIONS: { id: ResolutionChoice; label: string }[] = [
+  { id: 'auto', label: S.output.resAuto },
+  { id: 'hd1080', label: S.output.resHd },
+  { id: 'original', label: S.output.resOriginal },
+];
+
 export const CanvasSection: FC = () => {
   const exportSettings = useStore((s) => s.exportSettings);
   const setExportSettings = useStore((s) => s.setExportSettings);
   const planSummary = useStore((s) => s.planSummary);
   const files = useStore((s) => s.files);
   const selectedFileId = useStore((s) => s.selectedFileId);
+
+  if (exportSettings.action === 'check') {
+    return null;
+  }
 
   const selectedFile = selectedFileId ? files[selectedFileId] : null;
   const video = selectedFile?.media?.video;
@@ -36,6 +47,11 @@ export const CanvasSection: FC = () => {
 
   const currentCanvasType = exportSettings.canvas.type;
   const currentFit = exportSettings.fit;
+  const currentResolution: ResolutionChoice = exportSettings.resolution ?? 'auto';
+
+  const handleResolutionChange = (resolution: ResolutionChoice) => {
+    setExportSettings({ resolution });
+  };
 
   // Custom dimensions state
   const customW = exportSettings.canvas.type === 'custom' ? exportSettings.canvas.width : 1080;
@@ -116,10 +132,7 @@ export const CanvasSection: FC = () => {
   return (
     <div className="flex flex-col gap-2.5">
       {/* Header */}
-      <div className="flex items-center justify-between">
-        <LabelCaps>{S.output.canvas}</LabelCaps>
-        <span className="font-mono text-[12px] text-text-muted">{targetSizeText}</span>
-      </div>
+      <LabelCaps>{S.output.canvas}</LabelCaps>
 
       {/* 6-Column Grid of Tiles */}
       <div className="grid grid-cols-6 gap-1" role="radiogroup" aria-label={S.output.canvas}>
@@ -239,6 +252,65 @@ export const CanvasSection: FC = () => {
           )}
         </div>
       )}
+
+      {/* Resolution Segmented Control */}
+      <div className="flex flex-col gap-1.5 mt-1">
+        <div className="flex items-center justify-between">
+          <LabelCaps>{S.output.resolution}</LabelCaps>
+          <span className="font-mono text-[12px] text-text-muted">{targetSizeText}</span>
+        </div>
+        <div
+          role="group"
+          aria-label={S.output.resolution}
+          className="grid grid-cols-3 p-[3px] rounded-[10px] bg-raised gap-1"
+        >
+          {RESOLUTION_OPTIONS.map((opt) => {
+            const isSelected = currentResolution === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                aria-pressed={isSelected}
+                onClick={() => handleResolutionChange(opt.id)}
+                className={`h-[30px] rounded-[8px] text-[12px] font-medium transition-colors cursor-pointer select-none focus-visible:outline-2 focus-visible:outline-ivory focus-visible:outline-offset-2 ${
+                  isSelected
+                    ? 'bg-seg-on text-text'
+                    : 'bg-transparent text-text-muted hover:text-text'
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+        {planSummary?.upscale && (
+          <div className="flex flex-col gap-1 mt-0.5">
+            <p className="text-[12px] text-text-muted m-0 leading-normal">
+              {S.output.resUpscaleNote(planSummary.upscale.from_short)}
+            </p>
+            {(!exportSettings.enhance || exportSettings.action !== 'enhance') && (
+              <button
+                type="button"
+                onClick={() =>
+                  setExportSettings({
+                    action: 'enhance',
+                    enhance: exportSettings.enhance ?? {
+                      preset: 'clean_up',
+                      strength: 'low',
+                      deblock: false,
+                      denoise: null,
+                      sharpen: false,
+                    },
+                  })
+                }
+                className="self-start text-[12px] text-ivory hover:underline transition-colors cursor-pointer p-0 bg-transparent border-0"
+              >
+                {S.output.addCleanup}
+              </button>
+            )}
+          </div>
+        )}
+      </div>
 
       {/* When shape differs: Fit / Crop / Blur */}
       {shapeDiffers && (

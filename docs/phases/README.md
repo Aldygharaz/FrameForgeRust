@@ -12,6 +12,7 @@ One file per phase. Each session: read GEMINI.md → PROGRESS.md → GEMINI-PLAY
 | 5 | PHASE-5.md | quality findings, enhancement, preview compare |
 | 6 | PHASE-6.md | batch, settings, light theme, performance numbers |
 | 7 | PHASE-7.md | installer, docs, licenses, clean-PC test |
+| 6C | PHASE-6C-HD-AND-FIXES.md | review fix: profile sizes bug (720p→1080p), Resolution control, fragile tests, rebuilt installer |
 | 6B | PHASE-6B-SETTINGS.md | review fix: settings loaded, saved, validated and applied; bundled FFmpeg for exports; Settings screen to design |
 
 ## Acceptance matrix (v1.0)

@@ -490,7 +490,7 @@ mod tests {
         std::fs::create_dir_all(&temp_dir).unwrap();
 
         let mut s = AppSettings::default();
-        s.thread_limit = 4;
+        s.thread_limit = 1;
         s.replace_existing = true;
 
         save_settings(&temp_dir, &s).expect("atomic save");
@@ -504,7 +504,7 @@ mod tests {
         );
 
         let (loaded, _) = load_settings(&temp_dir, None).unwrap();
-        assert_eq!(loaded.thread_limit, 4);
+        assert_eq!(loaded.thread_limit, 1);
         assert!(loaded.replace_existing);
 
         let _ = std::fs::remove_dir_all(&temp_dir);

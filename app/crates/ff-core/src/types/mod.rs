@@ -74,6 +74,8 @@ mod tests {
         let _ = VideoCodecChoice::export();
         let _ = AudioChoice::export();
         let _ = EncoderChoice::export();
+        let _ = ResolutionChoice::export();
+        let _ = Upscale::export();
         let _ = ExportSettings::export();
         let _ = PlanMode::export();
         let _ = EstimateBasis::export();

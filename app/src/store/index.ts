@@ -28,6 +28,7 @@ export const defaultExportSettings: ExportSettings = {
   audio: { mode: 'auto' },
   output_dir: null,
   encoder: { mode: 'auto' },
+  resolution: 'auto',
 };
 
 export interface StoreState {

@@ -126,11 +126,12 @@ pub fn build_plan(
     })?;
 
     // 1. Target size (A10.1)
-    let (tw, th) = target::compute_target_size(
+    let ((tw, th), upscale) = target::compute_target_size_and_upscale(
         video.display_width,
         video.display_height,
         &settings.canvas,
         profile,
+        settings.resolution,
     );
 
     // 2. Stream decisions (A10.2 & A10.3 & A10.4)
@@ -242,6 +243,7 @@ pub fn build_plan(
         dec.audio_copy,
         dec.audio_bitrate_kbps,
         dec.nothing_to_change,
+        upscale.as_ref(),
     );
 
     // 7. Warnings (e.g. crop percentage)
@@ -288,6 +290,7 @@ pub fn build_plan(
         warnings,
         nothing_to_change: dec.nothing_to_change,
         replaces_existing,
+        upscale,
     };
 
     let expected_codec = if dec.video_copy {
@@ -454,6 +457,7 @@ mod tests {
             audio: AudioChoice::Auto,
             output_dir: Some(std::env::temp_dir().to_string_lossy().to_string()),
             encoder: EncoderChoice::Auto,
+            resolution: ResolutionChoice::Auto,
         };
 
         let reserved = HashSet::new();
@@ -584,6 +588,7 @@ mod tests {
             audio: AudioChoice::Auto,
             output_dir: Some(std::env::temp_dir().to_string_lossy().to_string()),
             encoder: EncoderChoice::Auto,
+            resolution: ResolutionChoice::Auto,
         };
 
         let reserved = HashSet::new();
@@ -655,6 +660,7 @@ mod tests {
             audio: AudioChoice::Auto,
             output_dir: Some(std::env::temp_dir().to_string_lossy().to_string()),
             encoder: EncoderChoice::Auto,
+            resolution: ResolutionChoice::Auto,
         };
 
         let reserved = HashSet::new();
@@ -730,6 +736,7 @@ mod tests {
             audio: AudioChoice::Auto,
             output_dir: Some(std::env::temp_dir().to_string_lossy().to_string()),
             encoder: EncoderChoice::Auto,
+            resolution: ResolutionChoice::Auto,
         };
 
         let reserved = HashSet::new();
@@ -788,6 +795,7 @@ mod tests {
             audio: AudioChoice::Auto,
             output_dir: None, // None -> resolves to app_settings.output_dir
             encoder: EncoderChoice::Auto,
+            resolution: ResolutionChoice::Auto,
         };
 
         let reserved = HashSet::new();
@@ -855,6 +863,7 @@ mod tests {
             audio: AudioChoice::Auto,
             output_dir: Some("C:\\out".into()),
             encoder: EncoderChoice::Auto, // Auto in export_settings -> resolves to app_settings.encoder
+            resolution: ResolutionChoice::Auto,
         };
 
         let reserved = HashSet::new();
@@ -923,6 +932,7 @@ mod tests {
             audio: AudioChoice::Auto,
             output_dir: Some("C:\\out".into()),
             encoder: EncoderChoice::Cpu,
+            resolution: ResolutionChoice::Auto,
         };
 
         let reserved = HashSet::new();
@@ -961,5 +971,178 @@ mod tests {
             !has_threads_0,
             "Plan with thread_limit=0 must NOT include -threads"
         );
+    }
+
+    #[test]
+    fn plan_upscale_bullet_and_field() {
+        let registry = ProfileRegistry::new();
+        let profile = registry.get_profile("tiktok-vertical").unwrap();
+        let tools = ToolsStatus {
+            ffmpeg: None,
+            ffprobe: None,
+            encoders: Vec::new(),
+            filters: Vec::new(),
+            ok: true,
+            problem: None,
+        };
+
+        let mut media = dummy_media();
+        if let Some(v) = media.video.as_mut() {
+            v.width = 720;
+            v.height = 1280;
+            v.display_width = 720;
+            v.display_height = 1280;
+            v.orientation = Orientation::Vertical;
+        }
+
+        let file = FileEntry {
+            id: "f_720".into(),
+            path: "C:\\videos\\f_720.mp4".into(),
+            name: "f_720.mp4".into(),
+            stem: "f_720".into(),
+            size_bytes: 1_000_000,
+            state: FileState::Ready,
+            media: Some(media),
+            quality: None,
+            thumb_path: None,
+            poster_path: None,
+            error: None,
+        };
+
+        let export_settings = ExportSettings {
+            profile_id: "tiktok-vertical".into(),
+            action: Action::Optimize,
+            canvas: Canvas::Ratio9x16,
+            fit: Fit::Fit,
+            enhance: None,
+            quality: QualityMode::Balanced,
+            video_codec: VideoCodecChoice::H264,
+            force_cfr: false,
+            deinterlace: None,
+            audio: AudioChoice::Auto,
+            output_dir: Some("C:\\out".into()),
+            encoder: EncoderChoice::Cpu,
+            resolution: ResolutionChoice::Auto,
+        };
+
+        let reserved = HashSet::new();
+        let ctx = PlanCtx {
+            reserved_paths: &reserved,
+            preview_hash: None,
+            temp_jobs_dir: None,
+            app_settings: None,
+        };
+
+        let plan = build_plan(&file, profile, &export_settings, &tools, &ctx).unwrap();
+        assert_eq!(
+            plan.summary.upscale,
+            Some(crate::types::Upscale {
+                from_short: 720,
+                to_short: 1080,
+            })
+        );
+        assert_eq!(plan.summary.target_width, 1080);
+        assert_eq!(plan.summary.target_height, 1920);
+        assert!(
+            plan.summary
+                .bullets
+                .iter()
+                .any(|b| b.contains("Resized 720p → 1080p (Lanczos) — no new detail")),
+            "Bullets must contain upscale note: {:?}",
+            plan.summary.bullets
+        );
+    }
+
+    #[test]
+    fn plan_chain_order_cleanup_then_scale_then_cas() {
+        let registry = ProfileRegistry::new();
+        let profile = registry.get_profile("tiktok-vertical").unwrap();
+        let tools = ToolsStatus {
+            ffmpeg: None,
+            ffprobe: None,
+            encoders: Vec::new(),
+            filters: Vec::new(),
+            ok: true,
+            problem: None,
+        };
+
+        let mut media = dummy_media();
+        if let Some(v) = media.video.as_mut() {
+            v.width = 720;
+            v.height = 1280;
+            v.display_width = 720;
+            v.display_height = 1280;
+            v.orientation = Orientation::Vertical;
+        }
+
+        let file = FileEntry {
+            id: "f_720".into(),
+            path: "C:\\videos\\f_720.mp4".into(),
+            name: "f_720.mp4".into(),
+            stem: "f_720".into(),
+            size_bytes: 1_000_000,
+            state: FileState::Ready,
+            media: Some(media),
+            quality: None,
+            thumb_path: None,
+            poster_path: None,
+            error: None,
+        };
+
+        let export_settings = ExportSettings {
+            profile_id: "tiktok-vertical".into(),
+            action: Action::Enhance,
+            canvas: Canvas::Ratio9x16,
+            fit: Fit::Fit,
+            enhance: Some(crate::types::EnhanceSettings {
+                preset: crate::types::EnhancePreset::CleanUp,
+                strength: crate::types::Strength::Low,
+                deblock: false,
+                denoise: Some(crate::types::DenoiseKind::Fast),
+                sharpen: true,
+            }),
+            quality: QualityMode::Balanced,
+            video_codec: VideoCodecChoice::H264,
+            force_cfr: false,
+            deinterlace: None,
+            audio: AudioChoice::Auto,
+            output_dir: Some("C:\\out".into()),
+            encoder: EncoderChoice::Cpu,
+            resolution: ResolutionChoice::Auto,
+        };
+
+        let reserved = HashSet::new();
+        let ctx = PlanCtx {
+            reserved_paths: &reserved,
+            preview_hash: None,
+            temp_jobs_dir: None,
+            app_settings: None,
+        };
+
+        let plan = build_plan(&file, profile, &export_settings, &tools, &ctx).unwrap();
+        let vf_arg = plan
+            .passes
+            .iter()
+            .find_map(|pass| {
+                pass.windows(2).find_map(|w| {
+                    if w[0] == "-vf" {
+                        Some(w[1].clone())
+                    } else {
+                        None
+                    }
+                })
+            })
+            .expect("Must have -vf argument");
+
+        let pos_denoise = vf_arg.find("hqdn3d").expect("Must contain denoise");
+        let pos_scale = vf_arg.find("scale=").expect("Must contain scale");
+        let pos_cas = vf_arg.find("cas=").expect("Must contain cas");
+
+        assert!(
+            pos_denoise < pos_scale,
+            "Denoise must precede scale: {}",
+            vf_arg
+        );
+        assert!(pos_scale < pos_cas, "Scale must precede cas: {}", vf_arg);
     }
 }

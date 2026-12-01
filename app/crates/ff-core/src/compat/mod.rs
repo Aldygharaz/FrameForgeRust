@@ -424,40 +424,47 @@ mod tests {
         let manifest_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let app_dir = manifest_dir.parent().unwrap().parent().unwrap();
         let testdata = app_dir.join("testdata");
+        if !testdata.is_dir() {
+            panic!("testdata directory not found, run scripts/gen-testmedia.ps1 first");
+        }
         let tools = crate::tools::discover(None).await;
         let registry = ProfileRegistry::new();
 
         // h264_1080x1920_30_vertical.mp4
         let vert_path = testdata.join("h264_1080x1920_30_vertical.mp4");
-        if vert_path.is_file() {
-            let m = crate::inspect::probe(&tools, &vert_path).await.unwrap();
-            let yt = registry.get_profile("youtube-standard").unwrap();
-            let rep_yt = check(&m, None, yt, "vert");
-            assert_eq!(rep_yt.readiness, Readiness::Uploadable);
+        assert!(
+            vert_path.is_file(),
+            "h264_1080x1920_30_vertical.mp4 not found, run scripts/gen-testmedia.ps1 first"
+        );
+        let m = crate::inspect::probe(&tools, &vert_path).await.unwrap();
+        let yt = registry.get_profile("youtube-standard").unwrap();
+        let rep_yt = check(&m, None, yt, "vert");
+        assert_eq!(rep_yt.readiness, Readiness::Uploadable);
 
-            let reels = registry.get_profile("instagram-reels").unwrap();
-            let rep_reels = check(&m, None, reels, "vert");
-            for c in &rep_reels.checks {
-                if c.status == CheckStatus::Warning {
-                    println!(
-                        "REELS WARN: {} - act:{:?} exp:{:?}",
-                        c.id, c.actual, c.expected
-                    );
-                }
+        let reels = registry.get_profile("instagram-reels").unwrap();
+        let rep_reels = check(&m, None, reels, "vert");
+        for c in &rep_reels.checks {
+            if c.status == CheckStatus::Warning {
+                println!(
+                    "REELS WARN: {} - act:{:?} exp:{:?}",
+                    c.id, c.actual, c.expected
+                );
             }
-            let tiktok = registry.get_profile("tiktok-vertical").unwrap();
-            let rep_tiktok = check(&m, None, tiktok, "vert");
-            assert!(rep_tiktok.counts.action == 0);
-            assert!(rep_tiktok.counts.warning <= 2);
         }
+        let tiktok = registry.get_profile("tiktok-vertical").unwrap();
+        let rep_tiktok = check(&m, None, tiktok, "vert");
+        assert!(rep_tiktok.counts.action == 0);
+        assert!(rep_tiktok.counts.warning <= 2);
 
         // vp9_480p24.webm on reels: frame-rate + resolution notes
         let vp9_path = testdata.join("vp9_480p24.webm");
-        if vp9_path.is_file() {
-            let m = crate::inspect::probe(&tools, &vp9_path).await.unwrap();
-            let reels = registry.get_profile("instagram-reels").unwrap();
-            let rep = check(&m, None, reels, "vp9");
-            assert!(rep.counts.action > 0 || rep.counts.warning > 0);
-        }
+        assert!(
+            vp9_path.is_file(),
+            "vp9_480p24.webm not found, run scripts/gen-testmedia.ps1 first"
+        );
+        let m = crate::inspect::probe(&tools, &vp9_path).await.unwrap();
+        let reels = registry.get_profile("instagram-reels").unwrap();
+        let rep = check(&m, None, reels, "vp9");
+        assert!(rep.counts.action > 0 || rep.counts.warning > 0);
     }
 }

@@ -117,6 +117,7 @@ where
         video.display_height,
         &settings.canvas,
         profile,
+        settings.resolution,
     );
 
     // Build CANVAS_ONLY chain

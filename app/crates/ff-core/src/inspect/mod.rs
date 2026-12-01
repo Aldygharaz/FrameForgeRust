@@ -148,8 +148,7 @@ mod tests {
 
         let testdata = get_testdata_dir();
         if !testdata.is_dir() {
-            eprintln!("testdata directory not found, skipping");
-            return;
+            panic!("testdata directory not found, run scripts/gen-testmedia.ps1 first");
         }
 
         // 1. Not a video
@@ -177,6 +176,7 @@ mod tests {
             assert_eq!(v.display_width, 1920);
             assert_eq!(v.display_height, 1080);
             assert_eq!(v.codec, "h264");
+            assert!(media.faststart.is_some(), "faststart must be probed");
             assert_eq!(media.faststart, Some(true));
         }
 

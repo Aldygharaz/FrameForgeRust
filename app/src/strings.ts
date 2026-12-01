@@ -88,6 +88,13 @@ export const S = {
       enhance: 'Cleans the picture first, then optimizes. Preview required.',
     },
     canvas: 'Canvas',
+    resolution: 'Resolution',
+    resAuto: 'Auto',
+    resHd: 'HD 1080p',
+    resOriginal: 'Original',
+    resUpscaleNote: (from: number) =>
+      `From ${from}p. Fits the platform's HD size — a resize can't add real detail.`,
+    addCleanup: 'Add Clean up',
     custom: 'Custom',
     setInAdvanced: 'set in Advanced',
     shapeDiffers:
@@ -164,8 +171,12 @@ export const S = {
     changeFolder: 'Change folder',
   },
   settings: {
+    loading: 'Loading settings…',
+    loadFailed: "Couldn't load settings",
+    tryAgain: 'Try again',
     saved: 'All changes saved',
     saving: 'Saving…',
+    savedJustNow: 'Saved just now',
     savedError: (reason: string) => `Couldn't save — ${reason}`,
     openLogFolder: 'Open log folder',
     resetAll: 'Reset all settings…',

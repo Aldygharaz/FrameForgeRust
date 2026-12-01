@@ -108,6 +108,24 @@ pub enum EncoderChoice {
     Named { name: String },
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum ResolutionChoice {
+    #[default]
+    Auto,
+    Hd1080,
+    Original,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub struct Upscale {
+    pub from_short: u32,
+    pub to_short: u32,
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, TS)]
 #[serde(rename_all = "snake_case")]
 #[ts(export)]
@@ -125,6 +143,8 @@ pub struct ExportSettings {
     #[serde(default)]
     pub output_dir: Option<String>,
     pub encoder: EncoderChoice,
+    #[serde(default)]
+    pub resolution: ResolutionChoice,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, TS)]
@@ -171,4 +191,6 @@ pub struct PlanSummary {
     pub nothing_to_change: bool,
     #[serde(default)]
     pub replaces_existing: Option<String>,
+    #[serde(default)]
+    pub upscale: Option<Upscale>,
 }

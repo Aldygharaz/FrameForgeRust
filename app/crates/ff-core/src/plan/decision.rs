@@ -210,6 +210,7 @@ mod tests {
             audio: AudioChoice::Auto,
             output_dir: None,
             encoder: EncoderChoice::Auto,
+            resolution: crate::types::ResolutionChoice::Auto,
         }
     }
 

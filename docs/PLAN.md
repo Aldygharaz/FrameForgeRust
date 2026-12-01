@@ -198,6 +198,10 @@ Exit: install & run without a terminal. Covers #1, #22.
 
 Guide: `docs/phases/PHASE-6B-SETTINGS.md`. Fixes F1–F14 from the review: load settings at startup, atomic validated saves, bundled FFmpeg used by exports, every setting applied (encoder, threads, replace existing, cache folder + limit, preview frames, default action, profile pins, output folder), Settings screen rebuilt to `docs/design/screens/09–12`. After this phase, rebuild the installer (Phase 7 Step 2) and redo the clean-PC smoke test.
 
+## Phase 6C — HD output that really works + last fixes (added after review, 2026-11-29)
+
+Guide: `docs/phases/PHASE-6C-HD-AND-FIXES.md`. Fix the profile-size key bug (720p never upscaled to 1080p), add a clear "Resolution: Auto / HD 1080p / Original" control, fix 3 fragile tests, clean up ts-rs output, rebuild the installer and smoke-test it on a PC without FFmpeg.
+
 ## Phase 8 (v1.1) — AI upscaling, only after v1.0 is stable
 
 1. `RealEsrganNcnnBackend` implementing `UpscalerBackend` (external `realesrgan-ncnn-vulkan.exe`).
@@ -221,6 +225,9 @@ Copy one per session.
 
 **Phase 6B (Settings)**
 > Baca GEMINI.md, docs/PROGRESS.md, docs/GEMINI-PLAYBOOK.md, lalu docs/phases/PHASE-6B-SETTINGS.md dan semua dokumen di "Read first"-nya. Mulai dengan membuktikan temuan F1 dan F2 (tes restart dan export tanpa ffmpeg di PATH), lalu kerjakan langkah 1–8 berurutan. Layar Settings harus sama persis dengan docs/design/screens/09–12. Selesai kalau semua tes di bagian 4 lulus, F1–F14 masing-masing sudah diperbaiki + dites (atau dijelaskan kenapa belum), dan self-review PLAYBOOK §5 tercentang. Setelah itu build ulang installer. Laporkan pakai template PLAYBOOK §8, tulis ke docs/PROGRESS.md, lalu berhenti.
+
+**Phase 6C (HD + fixes)**
+> Baca GEMINI.md, docs/PROGRESS.md, docs/GEMINI-PLAYBOOK.md, lalu docs/phases/PHASE-6C-HD-AND-FIXES.md. Buktikan dulu temuan H1 (720p ke TikTok 9:16 masih 720×1280) dan H4 (installer lebih tua dari 6B), lalu kerjakan langkah 1–6 berurutan. Jalankan semua cargo dari folder app/. Selesai kalau semua tes di bagian 4 lulus, installer baru sudah dites di PC tanpa FFmpeg, dan self-review PLAYBOOK §5 tercentang. Laporkan pakai template PLAYBOOK §8, tulis ke docs/PROGRESS.md, lalu berhenti.
 
 **Fix round (setelah direview Bos/Claude)**
 > Baca docs/PROGRESS.md dan catatan review di bawah. Perbaiki hanya poin-poin ini, jalankan ulang tes fase terkait, update PROGRESS.md, lalu laporkan. Catatan review: <tempel di sini>
