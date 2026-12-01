@@ -128,7 +128,7 @@ export const FileRow = memo(function FileRow({ file, isSelected, onSelect }: Fil
         type="button"
         onClick={handleRemove}
         aria-label="Remove video"
-        className="absolute right-2 top-1/2 -translate-y-1/2 flex h-6 w-6 items-center justify-center rounded-[6px] text-text-muted opacity-0 transition-opacity hover:bg-raised-3 hover:text-text group-hover:opacity-100"
+        className="absolute right-2 top-1/2 -translate-y-1/2 flex h-6 w-6 items-center justify-center rounded-[6px] text-text-muted opacity-0 transition-opacity hover:bg-seg-on hover:text-text group-hover:opacity-100"
       >
         <X className="h-3.5 w-3.5" />
       </button>

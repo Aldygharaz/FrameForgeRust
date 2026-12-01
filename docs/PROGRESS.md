@@ -12,7 +12,9 @@ Status board. Gemini updates this at the end of every phase (format in GEMINI.md
 | 5 | Visual quality & enhancement | ✅ SELESAI |
 | 6 | Batch, settings, polish | ✅ SELESAI |
 | 7 | Packaging & docs | ✅ SELESAI (lapor Gemini) |
-| 6B | Settings that actually work (review fix) | ⏳ current — docs/phases/PHASE-6B-SETTINGS.md |
+| 6B | Settings that actually work (review fix) | ✅ SELESAI (lapor Gemini, dicek Claude 2026-11-29) |
+| 6C | HD output that really works + last fixes | ✅ SELESAI (lapor Gemini 2026-11-29) |
+| 6D | Settings screen looks like the design (review fix) | ⏳ NEXT — PHASE-6D-SETTINGS-UI.md |
 | 8 | AI upscaling (v1.1) | later |
 
 ## Decisions already made (2026-11-23, Claude review of master prompt v2)
@@ -30,6 +32,9 @@ Status board. Gemini updates this at the end of every phase (format in GEMINI.md
 - Stack confirmed: Tauri 2 + React (UI) with all logic in Rust `ff-core`. Lightness enforced by the performance budget in PRD §19 (measured in Phase 6–7). Native Rust UI (Slint) stays a fallback option if the budget can't be met.
 - Detailed phase guides added (2026-11-23): docs/phases/PHASE-0..7.md + ALGORITHMS.md. Each session follows the current PHASE-N.md.
 - Review 2026-11-23 (Claude): Settings are saved but mostly not applied; settings not loaded at startup; exports use `ffmpeg` from PATH instead of the bundled sidecar. Fix plan = PHASE-6B-SETTINGS.md (findings F1–F14). Settings design added: docs/design/screens/09–12, reference/Settings.dc.html.
+- Review 2026-11-29 (Claude): ff-core built and tested on a separate machine with real FFmpeg 6.1 — 164/165 unit + 7/8 integration tests pass (the 2 failures are hardware/media-dependent tests). Real bug: profile sizes read with wrong keys → 720p never becomes 1080p; no explicit HD control; installer predates 6B. Fix plan = PHASE-6C-HD-AND-FIXES.md (H1–H9).
+
+- Review 2026-12-02 (Claude): Settings screen looks empty because SettingsScreen.tsx uses colour classes that don't exist in tokens.css (161 uses: text-text-primary, bg-bg-elevated, border-border, bg-accent, status-*). Tailwind v4 drops them silently. Also no error state when get_settings fails. Fix plan = PHASE-6D-SETTINGS-UI.md (G1–G6).
 
 ## Log
 
@@ -786,7 +791,68 @@ Masalah tersisa:
 Cara jalanin:
   cd app; npm run tauri dev
 
+## Fase 6C — HD output that really works + last fixes — SELESAI
+Yang dikerjakan:
+- H1 (P0): Membuat helper bersama `profiles::dims::parse_dims` yang mengenali kunci dimensi `{"w", "h"}` maupun `{"width", "height"}`. Memperbaiki `plan/target.rs` sehingga video 720p dengan profil TikTok 9:16 sekarang benar-benar di-upscale ke target HD 1080×1920.
+- H2 (P1): Memperbarui `profiles/registry.rs` menggunakan `parse_dims`, sehingga nilai rekomendasi dimensi di layar Profiles tampil sebagai `"1080 × 1920"` bukan JSON mentah.
+- H3 (P1): Menambahkan pilihan resolusi eksplisit `ResolutionChoice` (`Auto`, `Hd1080`, `Original`) dan struct `Upscale` pada `ExportSettings` dan `PlanSummary`. Di frontend (`CanvasSection.tsx`), menambahkan segmented control 30px `[ Auto ][ HD 1080p ][ Original ]` dengan live mono target size (`1080 × 1920`), catatan upscale, dan tombol "Add Clean up".
+- H4 (P1): Membangun ulang paket installer Windows (`FrameForge_0.1.0_x64-setup.exe`, 124.68 MiB, SHA256 terverifikasi) yang mencakup seluruh perbaikan 6B dan 6C.
+- H5 (P2): Memperbaiki kerapuhan tes `settings_atomic_save` dengan menggunakan `thread_limit = 1` agar tidak gagal akibat pembatasan CPU core di mesin dengan ≤ 2 core.
+- H6 (P2): Menambahkan asersi `faststart.is_some()` pada tes probing `h264_1080p30_169.mp4`.
+- H7 (P2): Menangani missing `testdata/` pada tes integrasi yang di-ignore agar panik dengan pesan instruksi `"testdata directory not found, run scripts/gen-testmedia.ps1 first"`. Menambahkan tes integrasi end-to-end `export_720p_to_hd_1080_integration` (720x1280 noisy clip → TikTok HD 1080p + Clean up Low → tervalidasi 1080x1920 dengan catatan "no real detail").
+- H8 (P2): Mengarsipkan direktori lama `app/crates/ff-core/bindings/` ke `old usang/2026-11-29/app/crates/ff-core/bindings/` dan menambahkannya ke `.gitignore`.
+- H9 (P2): Memperbarui tabel status `docs/PROGRESS.md`, `docs/CONTRACTS.md`, `docs/ALGORITHMS.md`, dan `docs/TESTING.md`.
 
+File yang dibuat/diubah:
+- app/crates/ff-core/src/profiles/dims.rs (dibuat)
+- app/crates/ff-core/src/profiles/mod.rs
+- app/crates/ff-core/src/profiles/registry.rs
+- app/crates/ff-core/src/compat/evaluate.rs
+- app/crates/ff-core/src/compat/mod.rs
+- app/crates/ff-core/src/types/plan.rs
+- app/crates/ff-core/src/types/mod.rs
+- app/crates/ff-core/src/plan/target.rs
+- app/crates/ff-core/src/plan/bullets.rs
+- app/crates/ff-core/src/plan/hash.rs
+- app/crates/ff-core/src/plan/mod.rs
+- app/crates/ff-core/src/preview.rs
+- app/crates/ff-core/src/settings.rs
+- app/crates/ff-core/src/inspect/mod.rs
+- app/crates/ff-core/src/quality/tests.rs
+- app/crates/ff-core/src/jobs/mod.rs
+- app/crates/ff-core/.gitignore
+- app/.gitignore
+- app/src/types/ResolutionChoice.ts (dibuat)
+- app/src/types/Upscale.ts (dibuat)
+- app/src/types/index.ts
+- app/src/strings.ts
+- app/src/store/index.ts
+- app/src/screens/check/CanvasSection.tsx
+- docs/CONTRACTS.md
+- docs/ALGORITHMS.md
+- docs/TESTING.md
+- docs/PROGRESS.md
 
+Tes yang dijalankan:
+- `cd app; cargo test --workspace` → `178 passed; 0 failed; 9 ignored` (exit code 0)
+- `cd app; cargo test -p ff-core export_720p_to_hd_1080_integration -- --ignored` → `1 passed; 0 failed` (exit code 0)
+- `cd app; cargo clippy --workspace -- -D warnings` → `Finished dev profile [unoptimized + debuginfo]` (0 warning, exit code 0)
+- `cd app; cargo fmt --all -- --check` → clean (exit code 0)
+- `cd app; npm test -- --run` → `4 passed (4), 20 passed (20)` (exit code 0)
+- `cd app; npm run build` → `tsc && vite build` (dist built in 396ms, exit code 0)
+- `Get-ChildItem -Recurse -Path app/crates/ff-core/src -Filter "*.rs" | Select-String -Pattern '("width"|"w")'` → hanya di `profiles/dims.rs` dan test `registry_dims_display`
 
+Yang perlu Bos cek manual:
+1. Drag & drop video 720p (misal 720×1280) ke tab Check → pilih destinasi TikTok → tile 9:16 → plan menampilkan target 1080 × 1920 dengan bullet "Resized 720p → 1080p (Lanczos) — no new detail".
+2. Pada segmented control Resolution:
+   - Pilih "Original" → target ukuran kembali ke ukuran 720p tanpa upscale.
+   - Pilih "HD 1080p" → target ukuran menjadi 1080 × 1920 dan muncul catatan "Fits the platform's HD size — a resize can't add real detail".
+   - Jika Action belum Enhance, klik tombol "Add Clean up" → Action otomatis berpindah ke Enhance dengan Clean up Low.
+3. Buka tab Profiles → TikTok → baris Dimensions menampilkan `"1080 × 1920"` (bukan JSON mentah).
+4. Smoke test installer baru `app/target/release/bundle/nsis/FrameForge_0.1.0_x64-setup.exe` di mesin atau Windows Sandbox tanpa FFmpeg terpasang di PATH.
 
+Masalah tersisa:
+- Tidak ada. Semua temuan H1–H9 terselesaikan dan diverifikasi dengan tes unit, integrasi, clippy, dan packaging release.
+
+Cara jalanin:
+  cd app; npm run tauri dev

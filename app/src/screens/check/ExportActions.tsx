@@ -191,7 +191,7 @@ export const ExportActions: FC = () => {
 
       {/* Warning message if preview is required before export */}
       {needsPreviewFirst && (
-        <p className="text-[11px] text-amber text-center m-0 leading-tight">
+        <p className="text-[11px] text-warn text-center m-0 leading-tight">
           {S.output.previewFirst}
         </p>
       )}

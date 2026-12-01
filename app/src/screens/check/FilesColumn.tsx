@@ -19,7 +19,7 @@ export function FilesColumn() {
   const ffmpegVersion = rawVersion.split('-')[0].replace(/^n/, '');
 
   return (
-    <aside className="flex h-full w-[280px] shrink-0 flex-col border-r border-line bg-base p-[24px_14px_16px]">
+    <aside className="flex h-full w-[280px] shrink-0 flex-col border-r border-line bg-transparent p-[24px_14px_16px]">
       {/* Header */}
       <div className="flex items-center justify-between px-2 pb-3.5">
         <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-text-muted">
@@ -29,7 +29,7 @@ export function FilesColumn() {
           type="button"
           onClick={openVideoPicker}
           title={S.files.add}
-          className="flex h-7 w-7 items-center justify-center rounded-[8px] bg-raised-2 text-text transition-colors hover:bg-raised-3 cursor-pointer"
+          className="flex h-7 w-7 items-center justify-center rounded-[8px] bg-raised-2 text-text transition-colors hover:bg-seg-on cursor-pointer"
         >
           <Plus className="h-[13px] w-[13px]" />
         </button>
