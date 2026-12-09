@@ -7,26 +7,25 @@ import type { ToolsStatus } from '../types/ToolsStatus';
 import type { CompatSummary } from '../types/CompatSummary';
 import type { Job } from '../types/Job';
 import type { PreviewResult } from '../types/PreviewResult';
+import type { ProfileSummary } from '../types/ProfileSummary';
 import type { SettingsState } from '../types/SettingsState';
 
 export function useTauriEvents() {
-  const {
-    setTools,
-    setFiles,
-    upsertFile,
-    removeFile,
-    setProfiles,
-    setCompatAll,
-    setAppSettings,
-    setJobs,
-    upsertJob,
-    setPreviewResult,
-    setPreviewProgress,
-    selectedFileId,
-    selectedProfileId,
-    compat,
-    setCompatReport,
-  } = useStore();
+  const setTools = useStore((s) => s.setTools);
+  const setFiles = useStore((s) => s.setFiles);
+  const upsertFile = useStore((s) => s.upsertFile);
+  const removeFile = useStore((s) => s.removeFile);
+  const setProfiles = useStore((s) => s.setProfiles);
+  const setCompatAll = useStore((s) => s.setCompatAll);
+  const setAppSettings = useStore((s) => s.setAppSettings);
+  const setJobs = useStore((s) => s.setJobs);
+  const upsertJob = useStore((s) => s.upsertJob);
+  const setPreviewResult = useStore((s) => s.setPreviewResult);
+  const setPreviewProgress = useStore((s) => s.setPreviewProgress);
+  const selectedFileId = useStore((s) => s.selectedFileId);
+  const selectedProfileId = useStore((s) => s.selectedProfileId);
+  const compat = useStore((s) => s.compat);
+  const setCompatReport = useStore((s) => s.setCompatReport);
 
   useEffect(() => {
     let unlistenTools: (() => void) | undefined;
@@ -40,6 +39,7 @@ export function useTauriEvents() {
     let unlistenPreviewReady: (() => void) | undefined;
     let unlistenPreviewFailed: (() => void) | undefined;
     let unlistenSettingsChanged: (() => void) | undefined;
+    let unlistenProfilesChanged: (() => void) | undefined;
 
     const setup = async () => {
       if (isFixturesMode) {
@@ -56,38 +56,21 @@ export function useTauriEvents() {
       }
 
       try {
-        // Initial sync of files and tools
-        const initialTools = await api.getToolsStatus();
-        setTools(initialTools);
+        // Sync initial files, profiles, and jobs (tools & settings are fetched once in App.tsx)
+        const [initialFiles, initialProfiles, initialJobs] = await Promise.all([
+          api.listFiles().catch(() => [] as FileEntry[]),
+          api.listProfiles().catch(() => [] as ProfileSummary[]),
+          api.listJobs().catch(() => [] as Job[]),
+        ]);
 
-        const initialFiles = await api.listFiles();
         if (initialFiles && initialFiles.length > 0) {
           setFiles(initialFiles);
         }
-
-        // Load profiles
-        const initialProfiles = await api.listProfiles();
         if (initialProfiles && initialProfiles.length > 0) {
           setProfiles(initialProfiles);
         }
-
-        // Load initial settings and jobs
-        try {
-          const initialSettings = await api.getSettings();
-          if (initialSettings) {
-            setAppSettings(initialSettings.settings);
-          }
-        } catch (err) {
-          console.warn('Failed to fetch initial settings:', err);
-        }
-
-        try {
-          const initialJobs = await api.listJobs();
-          if (initialJobs && initialJobs.length > 0) {
-            setJobs(initialJobs);
-          }
-        } catch (err) {
-          console.warn('Failed to fetch initial jobs:', err);
+        if (initialJobs && initialJobs.length > 0) {
+          setJobs(initialJobs);
         }
 
         unlistenTools = await listen<ToolsStatus>('tools://changed', (event) => {
@@ -144,6 +127,10 @@ export function useTauriEvents() {
         unlistenSettingsChanged = await listen<SettingsState>('settings://changed', (event) => {
           setAppSettings(event.payload.settings);
         });
+
+        unlistenProfilesChanged = await listen<ProfileSummary[]>('profiles://changed', (event) => {
+          setProfiles(event.payload);
+        });
       } catch (err) {
         console.error('Failed to register tauri event listeners:', err);
       }
@@ -163,6 +150,7 @@ export function useTauriEvents() {
       unlistenPreviewReady?.();
       unlistenPreviewFailed?.();
       unlistenSettingsChanged?.();
+      unlistenProfilesChanged?.();
     };
   }, [
     setTools,

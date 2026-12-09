@@ -56,6 +56,7 @@ pub fn run() {
             commands::get_full_res_sample,
             commands::cache_size,
             commands::clear_cache,
+            commands::get_cli_path,
         ])
         .run(tauri::generate_context!())
         .expect("error while running FrameForge");

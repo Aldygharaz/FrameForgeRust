@@ -6,6 +6,18 @@ const WINDOWS_RESERVED: &[&str] = &[
     "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
 ];
 
+fn sanitize_component(s: &str) -> String {
+    let mut sanitized = String::with_capacity(s.len());
+    for c in s.chars() {
+        if matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') || c.is_control() {
+            sanitized.push('_');
+        } else {
+            sanitized.push(c);
+        }
+    }
+    sanitized
+}
+
 pub fn sanitize_base_name(stem: &str, profile_id: &str, width: u32, height: u32) -> String {
     let raw = if profile_id == "custom" {
         format!("{stem}_custom_{width}x{height}")
@@ -13,16 +25,9 @@ pub fn sanitize_base_name(stem: &str, profile_id: &str, width: u32, height: u32)
         format!("{stem}_{profile_id}_{width}x{height}")
     };
 
-    let mut sanitized = String::with_capacity(raw.len());
-    for c in raw.chars() {
-        if matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') || c.is_control() {
-            sanitized.push('_');
-        } else {
-            sanitized.push(c);
-        }
-    }
-
-    let mut trimmed = sanitized.trim_end_matches(['.', ' ']).to_string();
+    let mut trimmed = sanitize_component(&raw)
+        .trim_end_matches(['.', ' '])
+        .to_string();
     if WINDOWS_RESERVED
         .iter()
         .any(|&res| res.eq_ignore_ascii_case(&trimmed))
@@ -48,17 +53,45 @@ pub fn resolve_output_path(
     reserved_paths: &HashSet<PathBuf>,
     replace_existing: bool,
 ) -> (PathBuf, Option<String>) {
-    let base = sanitize_base_name(stem, profile_id, width, height);
-
-    // Ensure full path is <= 240 chars
-    let max_base_len = 240usize.saturating_sub(output_dir.as_os_str().len() + 10);
-    let base_truncated = if base.len() > max_base_len && max_base_len > 10 {
-        &base[..max_base_len]
+    let suffix_raw = if profile_id == "custom" {
+        format!("_custom_{width}x{height}")
     } else {
-        &base
+        format!("_{profile_id}_{width}x{height}")
+    };
+    let suffix = sanitize_component(&suffix_raw)
+        .trim_end_matches(['.', ' '])
+        .to_string();
+    let stem_clean = sanitize_component(stem)
+        .trim_end_matches(['.', ' '])
+        .to_string();
+
+    // Ensure full path stays <= 240 chars by truncating ONLY the stem on a char boundary so suffix stays intact (G4)
+    let max_base_len = 240usize.saturating_sub(output_dir.as_os_str().len() + 10);
+    let max_stem_len = max_base_len.saturating_sub(suffix.len());
+    let stem_truncated = if stem_clean.len() > max_stem_len && max_stem_len > 0 {
+        let mut cut = max_stem_len.min(stem_clean.len());
+        while cut > 0 && !stem_clean.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        let trimmed = stem_clean[..cut].trim_end_matches(['_', ' ', '.']);
+        if trimmed.is_empty() {
+            "video"
+        } else {
+            trimmed
+        }
+    } else if stem_clean.is_empty() {
+        "video"
+    } else {
+        stem_clean.as_str()
     };
 
-    let mut candidate_stem = base_truncated.to_string();
+    let mut candidate_stem = format!("{stem_truncated}{suffix}");
+    if WINDOWS_RESERVED
+        .iter()
+        .any(|&res| res.eq_ignore_ascii_case(&candidate_stem))
+    {
+        candidate_stem = format!("_{candidate_stem}");
+    }
 
     // Check collision with source path
     let mut candidate_path = output_dir.join(format!("{candidate_stem}.mp4"));
@@ -186,5 +219,26 @@ mod tests {
         assert_ne!(resolved_src, src);
 
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn long_stem_preserves_full_resolution_suffix() {
+        let long_stem = "Video lucu banget 😂😂😂 ".repeat(12);
+        let out_dir = Path::new("C:\\Users\\RDZ\\Videos\\FrameForge");
+        let (resolved, _) = resolve_output_path(
+            &long_stem,
+            "tiktok-vertical",
+            1080,
+            1920,
+            out_dir,
+            Path::new("x.mp4"),
+            &HashSet::new(),
+            false,
+        );
+        let name = resolved.file_name().unwrap().to_string_lossy();
+        assert!(
+            name.ends_with("_tiktok-vertical_1080x1920.mp4"),
+            "suffix was cut: {name}"
+        );
     }
 }

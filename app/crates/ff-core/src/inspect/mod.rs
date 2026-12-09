@@ -163,7 +163,9 @@ mod tests {
         let corrupt_path = testdata.join("corrupt_truncated.mp4");
         if corrupt_path.is_file() {
             let res = probe(&tools, &corrupt_path).await;
-            assert!(res.is_err(), "corrupt_truncated.mp4 must fail");
+            let err = res.expect_err("corrupt_truncated.mp4 must fail");
+            assert_eq!(err.code, ErrorCode::Unreadable);
+            assert_eq!(err.message, "This file looks damaged or incomplete.");
         }
 
         // 3. h264 1080p 16:9

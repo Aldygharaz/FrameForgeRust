@@ -14,7 +14,10 @@ Status board. Gemini updates this at the end of every phase (format in GEMINI.md
 | 7 | Packaging & docs | ✅ SELESAI (lapor Gemini) |
 | 6B | Settings that actually work (review fix) | ✅ SELESAI (lapor Gemini, dicek Claude 2026-11-29) |
 | 6C | HD output that really works + last fixes | ✅ SELESAI (lapor Gemini 2026-11-29) |
-| 6D | Settings screen looks like the design (review fix) | ⏳ NEXT — PHASE-6D-SETTINGS-UI.md |
+| 6D | Settings screen looks like the design (review fix) | ✅ SELESAI (lapor Gemini, dicek Claude 2026-12-02) |
+| 6E | Full audit fixes (crash, export runner, cache, build) | ✅ SELESAI (lapor Gemini, dicek Claude 2026-12-09) |
+| 6F | Command line (frameforge-cli) | ✅ SELESAI (lapor Gemini, dicek Claude 2026-12-09) |
+| 6G | Audit round 2 fixes (lock order, fresh build, 4K YouTube, small) | ✅ SELESAI (lapor Gemini 2026-12-09) |
 | 8 | AI upscaling (v1.1) | later |
 
 ## Decisions already made (2026-11-23, Claude review of master prompt v2)
@@ -36,6 +39,7 @@ Status board. Gemini updates this at the end of every phase (format in GEMINI.md
 
 - Review 2026-12-02 (Claude): Settings screen looks empty because SettingsScreen.tsx uses colour classes that don't exist in tokens.css (161 uses: text-text-primary, bg-bg-elevated, border-border, bg-accent, status-*). Tailwind v4 drops them silently. Also no error state when get_settings fails. Fix plan = PHASE-6D-SETTINGS-UI.md (G1–G6).
 
+- Audit 2026-12-08 (Claude): semua tes lulus (178 unit + 9/9 integrasi dengan testdata asli), clippy/fmt bersih. Ditemukan 1 crash (nama file panjang ber-emoji), export pakai profil impor selalu gagal, GPU encoder tidak pernah dipakai saat export, Clear cache macet setelah preview, cache tertukar untuk video bernama sama, build gagal di PC baru (vitest). Rencana = PHASE-6E-AUDIT-FIXES.md (E1–E16) + tes crates/ff-core/tests/audit_repro.rs.
 ## Log
 
 ## Fase 0 — Environment check — SELESAI
@@ -856,3 +860,156 @@ Masalah tersisa:
 
 Cara jalanin:
   cd app; npm run tauri dev
+
+## Fase 6D — Settings screen looks like the design — SELESAI
+Catatan Claude 2026-12-08: log asli Gemini untuk 6D hilang dari file ini (file sempat tertimpa versi lama), kodenya tetap ada. Ringkasan: semua class warna yang salah di SettingsScreen.tsx diganti ke token tokens.css, tampilan loading/error + tombol Try again, kontrol dan sub-nav sesuai desain, 4 class salah di layar Check ikut dibetulkan, tes penjaga app/src/lib/tokens.test.ts ditambah. Dicek Claude 2026-12-02: lulus.
+
+## Fase 6E — Full audit fixes (crash, export runner, cache, build) — SELESAI
+Ringkasnya: Seluruh temuan audit E1–E16 selesai diperbaiki — crash nama file panjang ber-emoji (E1), export dengan profil impor & GPU encoder & replace existing di JobManager (E2/E3/E6), auto retest GPU di background (E4), leak `preview_cancellations` saat Clear cache (E5), hash cache berbasis path+size+mtime (E7), custom cache folder ke subfolder aman `<picked>\FrameForge Cache` + `effective_cache_dir()` (E8), `vitest` di `devDependencies` (E9), penamaan output memakai `.stem` (E10), proteksi Clear cache saat job aktif (E11), sinkronisasi flag profil saat reset settings (E12), lock write settings utuh (E13), optimasi cache size, selector Zustand, startup concurrent discover & background evict, font Latin-only (E14), rotasi log max 7 file & hapus `crash.log` CWD (E15), serta hardening dispatcher `Notify::enable()`, pipe threads `spawn_child_sync`, cleanup `cancels`, validasi `Canvas::Custom`, dan tulis thumb/poster via `.tmp.jpg` (E16).
+
+Yang dikerjakan:
+- **E1 (`plan/naming.rs`):** Potong nama basis pada UTF-8 char boundary (`is_char_boundary`) dan trim trailing `_`/spasi.
+- **E2, E3, E6 (`jobs/mod.rs`, `commands.rs`):** Tambah `JobManager::plans` & `JobManager::tools` + `enqueue_with_tools`; `run_job` mengeksekusi `BuiltPlan` tersimpan tanpa membangun ulang `ProfileRegistry::new()` atau `ToolsStatus` kosong; `retry_job` membangun plan dengan `tools`, `prev_hash`, `app_settings`; cabang sukses `run_job` menolak menimpa `final_output` yang sudah ada bila `replace_existing` mati (`ErrorCode::OutputCollision`).
+- **E4 (`state.rs`, `commands.rs`):** `retest_running` + `spawn_background_encoder_retest` berjalan di background setelah `discover()` dan memancarkan `tools://changed` + memperbarui `JobManager::set_tools`.
+- **E5 (`commands.rs`):** Task `render_preview` menghapus key `preview_cancellations` di setiap cabang keluar memakai `Arc::ptr_eq`.
+- **E7 (`media_cache.rs`, `preview.rs`, `plan/mod.rs`, `commands.rs`, `quality/tests.rs`):** `source_cache_hash(path, size)` menggantikan `file.stem`; `file_mtime_sec` dipakai pada `compute_settings_hash` di `plan/mod.rs` dan `preview.rs`.
+- **E8 (`state.rs`, `commands.rs`, `SettingsScreen.tsx`):** `AppState::effective_cache_dir()` dipakai di `probe_task`, `scan_task`, `render_preview`, `get_full_res_sample`, `cache_size`, `clear_cache`; folder cache kustom disimpan sebagai `<picked>\FrameForge Cache`.
+- **E9 (`package.json`, `package-lock.json`, `tsconfig.json`):** `npm i -D vitest` dan mengecualikan `src/**/*.test.ts*` dari `tsconfig.json` build.
+- **E10 (`plan/mod.rs`):** Pakai `&file.stem` pada `resolve_output_path` + tambah tes `output_name_uses_stem_not_extension`.
+- **E11 (`commands.rs`):** `clear_cache` menolak bila ada job berstatus `Preparing`, `Encoding`, atau `Validating`.
+- **E12 (`commands.rs`, `useTauriEvents.ts`):** `reset_settings` mereset flag profil di `ProfileRegistry`, menghapus `compat_cache`, dan memancarkan `profiles://changed`.
+- **E13 (`commands.rs`):** `update_settings` dan `set_profile_flags` memegang lock secara atomik dengan urutan lock seragam `settings -> profiles -> compat_cache`.
+- **E14 (`state.rs`, `commands.rs`, `tools.rs`, `App.tsx`, `Shell.tsx`, `Rail.tsx`, `useTauriEvents.ts`, `main.tsx`, `styles/index.css`):** Cache ukuran cache folder via `AtomicU64` + `spawn_blocking`, selector Zustand terperinci, hapus duplikasi panggilan startup, `tokio::join!` di `tools::discover`, evict startup di background, dan `@font-face` khusus Latin `.woff2` (3 file ~133 KB total).
+- **E15 (`state.rs`, `main.rs`):** `RollingFileAppender::builder().max_log_files(7)` dan hapus penulisan `crash.log` di working directory.
+- **E16 (`jobs/mod.rs`, `exec.rs`, `plan/mod.rs`, `media_cache.rs`):** `notify.notified()` di-pin + `enable()` sebelum cek counter, thread pembaca `stdout`/`stderr` di `spawn_child_sync`, cleanup `cancels` di wrapper `run_job`, validasi `Canvas::Custom` genap 144–4096, dan tulis thumb/poster via `*.tmp.jpg` + rename.
+
+File yang dibuat/diubah:
+- app/crates/ff-core/src/plan/naming.rs, plan/mod.rs, jobs/mod.rs, media_cache.rs, preview.rs, tools.rs, exec.rs, quality/tests.rs
+- app/crates/ff-core/tests/audit_repro.rs
+- app/src-tauri/src/main.rs, state.rs, commands.rs
+- app/package.json, app/package-lock.json, app/tsconfig.json
+- app/src/App.tsx, main.tsx, styles/index.css, app/Shell.tsx, app/Rail.tsx, app/useTauriEvents.ts, screens/settings/SettingsScreen.tsx
+- docs/PROGRESS.md
+
+Tes yang dijalankan:
+- `cd app; cargo test -p ff-core --test audit_repro -- --include-ignored --test-threads=1` → `5 passed; 0 failed`
+- `cd app; cargo test --workspace -- --test-threads=1` → `180 passed; 0 failed; 9 ignored` (ff-core lib)
+- `cd app; cargo test -p ff-core -- --ignored --test-threads=1` → `9 passed; 0 failed` (lib) + `4 passed; 0 failed` (audit_repro)
+- `cd app; cargo clippy --workspace -- -D warnings` → 0 warning
+- `cd app; cargo fmt --all -- --check` → clean
+- `cd app; npm run build` → `tsc && vite build` clean (dist JS 109.42 kB gz, fonts Latin 133.52 kB total)
+- `cd app; npm test` → `5 passed (5), 21 passed (21)`
+
+Yang perlu Bos cek manual:
+- Akan dicek sekaligus setelah installer rebuild selesai di Fase 6F.
+
+Masalah tersisa:
+- Tidak ada; `cargo clippy --workspace --all-targets -- -D warnings` masih memunculkan lint lama `field_reassign_with_default` pada blok `#[cfg(test)]` pra-6E (target lib/bin bersih 0 warning).
+
+Cara jalanin:
+  cd app; npm run tauri dev
+
+## Fase 6F — Command line (`frameforge-cli`) — SELESAI
+Ringkasnya: CLI `frameforge-cli.exe` (`crates/ff-cli`) dibangun di atas `ff-core` sehingga hasil pengecekan, visual scan, preview, planning, ekspor, penamaan file, dan validasi sama persis dengan GUI, ikut terkemas di installer NSIS (`1.67 MiB` biner release), serta dapat disalin path-nya dari layar About.
+
+Yang dikerjakan:
+- **Shared helpers di `ff-core`:**
+  - `paths.rs`: `app_dirs()`, `effective_cache_dir()`, `load_registry_with_flags()`, `user_profiles_dir()` agar CLI membaca folder `%APPDATA%\com.frameforge.desktop` dan `%LOCALAPPDATA%\com.frameforge.desktop` yang identik dengan Tauri (diuji oleh `state::tests::ff_core_app_dirs_matches_bundle_identifier`).
+  - `report.rs`: memindahkan formatter teks laporan kompatibilitas dan laporan ekspor ke `ff-core` agar dipakai bersama GUI (`commands::save_report`) dan CLI (`check --report`).
+  - `files.rs` & `tools.rs`: `expand_video_inputs` (folder + `--recursive`, urut nama, filter ekstensi video) dan `discover_cli` (`--ffmpeg-dir` -> settings override -> sebelah `exe` -> `PATH`).
+- **Crate `app/crates/ff-cli` (`frameforge-cli.exe`):**
+  - Subcommands: `tools [--test-gpu]`, `profiles <list|show|import>`, `inspect <file>`, `check <inputs...> [-r] [-p] [--scan] [--report]`, `scan <file>`, `preview <file>`, dan `export <inputs...> [-r] [-p] [--action] [--canvas] [--fit] [--resolution] [--cleanup] [--quality] [--codec] [--audio] [--encoder] [--deinterlace] [--cfr] [-o] [--replace] [-j] [--dry-run] [--no-preview]`.
+  - Output manusia + baris progres `\r` dan mode `--json` JSON Lines murni di stdout, serta handler Ctrl+C untuk cancel job via `JobManager::cancel_job` dan membersihkan `.ffpart` (exit code `0`, `1`, `2`, `3`, `130`).
+- **Dependensi baru:**
+  - `clap` 4 (`derive`) di `ff-cli`: parsing argumen & subcommand CLI (sesuai PHASE-6F §2).
+  - `dirs` 7 di `ff-core`: resolusi folder OS identik dengan Tauri 2 (sudah ada di `Cargo.lock`).
+- **Packaging, About UI & Dokumentasi:**
+  - `tauri.conf.json`: `beforeBuildCommand` menjalankan `npm run build && cargo build -p ff-cli --release` dan `bundle.resources` memasukkan `frameforge-cli.exe` ke folder instalasi NSIS di sebelah `FrameForge.exe` dan `ffmpeg.exe`.
+  - `AboutScreen.tsx` + `commands::get_cli_path`: satu baris `Command line: <install folder>\frameforge-cli.exe · Copy path`.
+  - `README.md`: menambah seksi contoh pemakaian `frameforge-cli`.
+
+File yang dibuat/diubah:
+- app/Cargo.toml, app/Cargo.lock, app/crates/ff-core/Cargo.toml
+- app/crates/ff-core/src/paths.rs (dibuat), report.rs (dibuat), lib.rs, files.rs, tools.rs, plan/mod.rs
+- app/crates/ff-cli/Cargo.toml, src/main.rs, src/paths.rs, src/out.rs, src/cmd/{mod,tools,profiles,inspect,check,scan,preview,export}.rs, tests/cli.rs (semua dibuat)
+- app/src-tauri/src/{commands.rs, lib.rs, state.rs}, app/src-tauri/tauri.conf.json
+- app/src/lib/tauri.ts, app/src/strings.ts, app/src/screens/about/AboutScreen.tsx
+- README.md, docs/PROGRESS.md
+
+Tes & verifikasi yang dijalankan:
+- `cd app; cargo test -p ff-cli -- --test-threads=1` → `7 passed; 0 failed` (check, json lines, bad inputs exit 2, folder skip `.txt`, export HD 1080x1920 & dry-run, cleanup auto-preview, cancel 4K bersih `.ffpart`)
+- `cd app; cargo test --workspace -- --test-threads=1` → `ff-core` lib `182 passed; 0 failed; 9 ignored` (termasuk `app_and_cli_produce_identical_plan_summary`), `app_lib` `1 passed; 0 failed`, `ff-cli` `7 passed; 0 failed`
+- `cd app; cargo test -p ff-core --test audit_repro -- --include-ignored --test-threads=1` → `5 passed; 0 failed`
+- `cd app; cargo clippy --workspace -- -D warnings` → 0 warning
+- `cd app; cargo fmt --all -- --check` → clean
+- `cd app; npm test -- --run` → `5 passed (5), 21 passed (21)`
+- `.\app\target\release\frameforge-cli.exe --no-settings export .\app\testdata\h264_720p25.mov -p tiktok-vertical --canvas 9x16 --resolution hd --cleanup low -o $tmp` → `Verified with notes`, output `h264_720p25_tiktok-vertical_1080x1920.mp4` (`1080x1920`, H.264 High, DAR 9:16, Faststart Yes)
+- `Get-Item app\target\release\frameforge-cli.exe` → `1,752,064` bytes (`1.67 MiB`, target `<= 3 MB`)
+- `cd app; npm run tauri build` → `FrameForge_0.1.0_x64-setup.exe` (`130,701,148` bytes / `124.65 MiB`), SHA-256 `A124AAB30FE9285E218BF820D2441ADC6D3E7ABBDE88E2F9456A4B1C226C858F`; `installer.nsi` mengemas `frameforge-cli.exe` di sebelah `ffmpeg.exe`.
+
+Yang perlu Bos cek manual:
+1. Uji installer `app/target/release/bundle/nsis/FrameForge_0.1.0_x64-setup.exe` (termasuk temuan 6E & 6F):
+   - Buka aplikasi hasil install → layar About menampilkan baris `Command line: <folder>\frameforge-cli.exe · Copy path` dan tombol salin bekerja.
+   - Uji di terminal baru tanpa FFmpeg di PATH: `"<folder instalasi>\frameforge-cli.exe" tools` menampilkan FFmpeg bundling.
+   - Cek temuan 6E: nama file 150+ karakter ber-emoji tidak crash; ekspor profil impor → Verified; aktifkan NVENC (Settings -> Tools -> Test again) lalu restart app dan ekspor → Queue detail menampilkan `h264_nvenc`; preview lalu Settings -> Clear cache berhasil; dua file bernama `video.mp4` di folder berbeda memakai thumbnail/preview masing-masing; Replace existing ON mengekspor video sama 2x → keduanya Verified tanpa `.ffpart`.
+
+Masalah tersisa:
+- Tidak ada; saat `npm run tauri build` CLI progress pada output progres ekspor single job sempat melonjak urutan update async tick (`71% -> 28% -> 100%`) karena `tokio::spawn` per tick di `jobs/mod.rs` — tidak memengaruhi hasil akhir/validasi.
+
+Cara jalanin:
+  cd app; npm run tauri dev
+  # atau jalankan CLI langsung:
+  .\app\target\release\frameforge-cli.exe --help
+
+## Fase 6G — Audit round 2 fixes — SELESAI
+Yang dikerjakan:
+- **G1 (Urutan lock `settings -> profiles -> compat_cache`):** Dokumentasikan urutan lock kanonik di `app/src-tauri/src/commands.rs`, perbaiki `build_plan` dan `build_batch_plan` agar membaca dan melepas lock `settings` & `tools` sebelum mengambil lock `profiles`, serta tambah unit test stres konkurensi `g1_settings_and_plan_lock_order_never_deadlocks`.
+- **G2 (Fresh checkout & `tauri.conf.json`):** Hapus `bundle.resources` dari `app/src-tauri/tauri.conf.json` dan kembalikan `beforeBuildCommand` ke `npm run build` agar `cargo clean && cargo test --workspace` dan `npm run tauri dev` tidak bergantung pada `target/release/frameforge-cli.exe`; pindahkan `bundle.resources` ke `app/src-tauri/tauri.release.conf.json`, tambah script `build:app` di `app/package.json`, dan perbarui langkah build di `README.md`.
+- **G3 (YouTube 4K/1440p `ResolutionChoice::Auto`):** Perbaiki `target.rs` agar `ResolutionChoice::Auto` memilih entri terbesar di `recommended_dimensions` yang rasio aspeknya cocok dan `short <= src_short` (tanpa upscaling), plus unit test `target_auto_preserves_youtube_4k_and_1440p`.
+- **G4 (Pemotongan nama output panjang):** Tambah `sanitize_component` di `naming.rs` dan batasi pemotongan hanya pada `stem` sesuai batas char UTF-8 saat jalur melebihi 240 karakter agar akhiran `_<profile>_<WxH>` tetap utuh, plus unit test `long_stem_preserves_full_resolution_suffix`.
+- **G5 (Stderr CLI scan bersih):** Ganti `eprintln!("[METRICS]...")` di `app/crates/ff-core/src/quality/scan.rs` menjadi `tracing::debug!`.
+- **G6 (Deteksi video korup/header rusak):** Petakan pesan FFmpeg/FFprobe `moov atom not found`, `error reading header`, `end of file`, dan `invalid argument` di `exec.rs:map_error` ke `ErrorCode::Unreadable` (`"This file looks damaged or incomplete."`), plus unit test `test_map_error_damaged_file` dan verifikasi CLI/probe terhadap `corrupt_truncated.mp4`.
+- **G7 (Rapikan 6 temuan kecil):**
+  1. Tangani `let _ = sig.await;` di `ff-cli/src/cmd/export.rs`.
+  2. Ubah format finding CLI scan menjadi `<title> (confidence: <low|medium|high>): <detail>`.
+  3. Ubah penomoran frame preview CLI menjadi `1..N` (`idx + 1`) di `preview.rs` & `export.rs`.
+  4. Terapkan `ff_core::settings::normalize_cache_dir` di `commands::update_settings` (aman untuk root drive Windows `D:\`) + unit test `normalize_cache_dir_appends_subfolder`.
+  5. Bersihkan `state.preview_hashes` pada `commands::remove_file`.
+  6. Ganti bare `useStore()` menjadi selector individual di `AboutScreen.tsx`, `EmptyState.tsx`, dan `QueueScreen.tsx` + bersihkan lint clippy `--all-targets` di test.
+
+File yang dibuat/diubah:
+- app/src-tauri/tauri.release.conf.json (dibuat)
+- app/src-tauri/tauri.conf.json, app/package.json, README.md
+- app/src-tauri/src/commands.rs
+- app/crates/ff-core/src/{exec.rs, files.rs, inspect/map.rs, inspect/mod.rs, plan/bullets.rs, plan/decision.rs, plan/filters.rs, plan/mod.rs, plan/naming.rs, plan/target.rs, quality/scan.rs, quality/tests.rs, settings.rs}
+- app/crates/ff-core/tests/audit_repro.rs
+- app/crates/ff-cli/src/cmd/{export.rs, preview.rs, scan.rs}, app/crates/ff-cli/tests/cli.rs
+- app/src/screens/about/AboutScreen.tsx, app/src/screens/check/EmptyState.tsx, app/src/screens/queue/QueueScreen.tsx
+- docs/PROGRESS.md
+
+Tes & verifikasi yang dijalankan:
+- `cd app; cargo clean; cargo test --workspace -- --test-threads=1` (tanpa `frameforge-cli.exe` release sebelumnya) → `app_lib` `2 passed; 0 failed`, `ff-core` lib `186 passed; 0 failed; 9 ignored`, `ff-cli` `7 passed; 0 failed`
+- `cd app; cargo test -p ff-core --test audit_repro -- --include-ignored --test-threads=1` → `5 passed; 0 failed`
+- `cd app; cargo test -p ff-core inspect::tests::probe_testdata_all -- --ignored --nocapture` → `1 passed; 0 failed`
+- `cd app; cargo clippy --workspace --all-targets -- -D warnings` → 0 warning
+- `cd app; cargo fmt --all -- --check` → clean
+- `cd app; npm ci; npm run build; npm test` → `npm ci` 65 paket (0 vulnerabilities), Vite build OK (`506ms`), Vitest `5 passed (5), 21 passed (21)`
+- `Select-String -Path "app\src\**\*.ts","app\src\**\*.tsx" -Pattern "useStore\(\)"` → 0 hasil
+- `cd app; npm run build:app` → `frameforge-cli.exe` (`1,751,040` bytes, SHA-256 `ACE928280E316D89B2E8D264CF8646019066017D110D1062B6F6EB79F28DB6B4`) & `FrameForge_0.1.0_x64-setup.exe` (`130,718,729` bytes / `124.66 MiB`, SHA-256 `AC67B467B24D2F9CD6648BDEC19572989A8F987EC7ACDEBE3659F23610E0B51C`); `installer.nsi` baris 687 & 690 mengemas `frameforge-cli.exe` dan `ffmpeg.exe`.
+- `.\app\target\release\frameforge-cli.exe --no-settings export .\app\testdata\h264_2160p30.mp4 -p youtube-standard --dry-run` → `h264_2160p30_youtube-standard_3840x2160.mp4 (3840x2160)` (exit `0`)
+- `.\app\target\release\frameforge-cli.exe --no-settings scan .\app\testdata\h264_720p25.mov --json` → stderr `0` bytes (tidak ada `[METRICS]`); `scan .\app\testdata\noisy.mp4` → `Noise detected (confidence: high): High frame-to-frame variance seen in 1 of 1 samples.`
+- `.\app\target\release\frameforge-cli.exe --no-settings preview .\app\testdata\h264_720p25.mov -p tiktok-vertical` → baris `[1]`, `[2]`, `[3]`, `[4]` berurutan
+- `.\app\target\release\frameforge-cli.exe --no-settings check .\app\testdata\corrupt_truncated.mp4` → `This file looks damaged or incomplete.` (exit `2`)
+- `cd app; npm run tauri dev` → Vite ready (`278 ms` di `http://localhost:1420/`), `target\debug\app.exe` boot tanpa crash (`BOOT_OK=True`, `MEM_MB=46.9`) lalu dimatikan bersih.
+
+Yang perlu Bos cek manual:
+1. Klik-coba langsung di GUI (pilih folder cache di Settings -> Storage lewat dialog native Windows) bila ingin inspeksi visual sebelum rilis.
+2. Konfirmasi `"ya"` untuk `git push origin master` (dan buat GitHub Release v0.1.1 dengan installer `FrameForge_0.1.0_x64-setup.exe` bila diinginkan).
+
+Masalah tersisa:
+- Tidak ada; menunggu izin Bos untuk `git push`.
+
+Cara jalanin:
+  cd app; npm run tauri dev
+  # build installer produksi:
+  cd app; npm run build:app

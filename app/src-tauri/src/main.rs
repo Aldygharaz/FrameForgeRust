@@ -27,7 +27,6 @@ fn main() {
             let _ = std::fs::create_dir_all(&log_dir);
             let _ = std::fs::write(log_dir.join("crash.log"), &msg);
         }
-        let _ = std::fs::write("crash.log", &msg);
         eprintln!("{}", msg);
     }));
 

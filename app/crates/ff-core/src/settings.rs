@@ -2,6 +2,35 @@ use crate::error::{AppError, ErrorCode};
 use crate::types::{AppSettings, SettingsPatch};
 use std::path::Path;
 
+/// Ensures custom cache directories always live inside a dedicated `FrameForge Cache`
+/// subfolder so Clear cache can never wipe an arbitrary user directory (E8 / G7.4).
+pub fn normalize_cache_dir(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let sep = if trimmed.contains('\\') {
+        '\\'
+    } else if trimmed.contains('/') {
+        '/'
+    } else if cfg!(windows) {
+        '\\'
+    } else {
+        '/'
+    };
+    let clean = trimmed.trim_end_matches(['\\', '/']);
+    let leaf = clean
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or("")
+        .to_lowercase();
+    if leaf == "frameforge cache" {
+        clean.to_string()
+    } else {
+        format!("{clean}{sep}FrameForge Cache")
+    }
+}
+
 /// Clamp numbers and ensure defaults for AppSettings per UI-SPEC and ALGORITHMS.
 pub fn clamp_settings(
     settings: &mut AppSettings,
@@ -369,11 +398,13 @@ mod tests {
             std::env::temp_dir().join(format!("ff_settings_test_{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&temp_dir).unwrap();
 
-        let mut s = AppSettings::default();
-        s.theme = Theme::Light;
-        s.max_concurrent_jobs = 3;
-        s.cache_limit_gb = 5;
-        s.output_dir = "C:\\Exports".into();
+        let s = AppSettings {
+            theme: Theme::Light,
+            max_concurrent_jobs: 3,
+            cache_limit_gb: 5,
+            output_dir: "C:\\Exports".into(),
+            ..Default::default()
+        };
 
         save_settings(&temp_dir, &s).expect("save_settings");
         let (loaded, _) = load_settings(&temp_dir, None).expect("load_settings");
@@ -489,9 +520,11 @@ mod tests {
             std::env::temp_dir().join(format!("ff_settings_atomic_{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&temp_dir).unwrap();
 
-        let mut s = AppSettings::default();
-        s.thread_limit = 1;
-        s.replace_existing = true;
+        let s = AppSettings {
+            thread_limit: 1,
+            replace_existing: true,
+            ..Default::default()
+        };
 
         save_settings(&temp_dir, &s).expect("atomic save");
         assert!(
@@ -512,11 +545,13 @@ mod tests {
 
     #[test]
     fn settings_clamp_values() {
-        let mut s = AppSettings::default();
-        s.max_concurrent_jobs = 10;
-        s.cache_limit_gb = 500;
-        s.preview_frames = 5; // not 2, 4, 6
-        s.pinned_profiles = vec!["unknown_profile".into(), "youtube-standard".into()];
+        let mut s = AppSettings {
+            max_concurrent_jobs: 10,
+            cache_limit_gb: 500,
+            preview_frames: 5,
+            pinned_profiles: vec!["unknown_profile".into(), "youtube-standard".into()],
+            ..Default::default()
+        };
 
         clamp_settings(
             &mut s,
@@ -537,9 +572,11 @@ mod tests {
         let out_dir = temp_base.join("exports");
         let cache_dir = out_dir.join("cache_inside"); // inside output_dir -> invalid!
 
-        let mut s = AppSettings::default();
-        s.output_dir = out_dir.to_string_lossy().to_string();
-        s.cache_dir = Some(cache_dir.to_string_lossy().to_string());
+        let s = AppSettings {
+            output_dir: out_dir.to_string_lossy().to_string(),
+            cache_dir: Some(cache_dir.to_string_lossy().to_string()),
+            ..Default::default()
+        };
 
         let res = validate_settings(&s, None);
         assert!(res.is_err(), "Cache inside output dir must fail validation");
@@ -549,9 +586,11 @@ mod tests {
 
     #[test]
     fn update_settings_rejects_failed_encoder() {
-        let mut s = AppSettings::default();
-        s.encoder = EncoderChoice::Named {
-            name: "hevc_nvenc".into(),
+        let s = AppSettings {
+            encoder: EncoderChoice::Named {
+                name: "hevc_nvenc".into(),
+            },
+            ..Default::default()
         };
 
         let tools = crate::types::ToolsStatus {
@@ -581,9 +620,11 @@ mod tests {
             std::env::temp_dir().join(format!("ff_profile_flags_{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&temp_dir).unwrap();
 
-        let mut s = AppSettings::default();
-        s.pinned_profiles = vec!["instagram-reels".into()];
-        s.disabled_profiles = vec!["tiktok".into()];
+        let s = AppSettings {
+            pinned_profiles: vec!["instagram-reels".into()],
+            disabled_profiles: vec!["tiktok".into()],
+            ..Default::default()
+        };
         save_settings(&temp_dir, &s).unwrap();
 
         let (loaded, _) = load_settings(&temp_dir, None).unwrap();
@@ -591,5 +632,22 @@ mod tests {
         assert_eq!(loaded.disabled_profiles, vec!["tiktok"]);
 
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn normalize_cache_dir_appends_subfolder() {
+        assert_eq!(
+            normalize_cache_dir("D:\\Temp"),
+            "D:\\Temp\\FrameForge Cache"
+        );
+        assert_eq!(
+            normalize_cache_dir("D:\\Temp\\FrameForge Cache"),
+            "D:\\Temp\\FrameForge Cache"
+        );
+        assert_eq!(normalize_cache_dir("D:\\"), "D:\\FrameForge Cache");
+        assert_eq!(
+            normalize_cache_dir("/var/cache/ff"),
+            "/var/cache/ff/FrameForge Cache"
+        );
     }
 }

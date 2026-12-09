@@ -39,26 +39,32 @@ pub fn compute_target_size_and_upscale(
 
             match resolution {
                 ResolutionChoice::Auto => {
-                    // Check recommended_dimensions in profile
-                    let mut matching_dims: Option<(u32, u32)> = None;
+                    // Check recommended_dimensions in profile; pick largest matching entry <= src_short (G3)
+                    let mut all_matching: Vec<(u32, u32)> = Vec::new();
                     if let Some(rule) = profile.rules.get("recommended_dimensions") {
                         if let Some(arr) = rule.value.as_array() {
                             for item in arr {
                                 if let Some((w, h)) = crate::profiles::parse_dims(item) {
                                     let r = w as f64 / h as f64;
                                     if (r - target_aspect).abs() / target_aspect <= 0.02 {
-                                        matching_dims = Some((w, h));
-                                        break;
+                                        all_matching.push((w, h));
                                     }
                                 }
                             }
                         } else if let Some((w, h)) = crate::profiles::parse_dims(&rule.value) {
                             let r = w as f64 / h as f64;
                             if (r - target_aspect).abs() / target_aspect <= 0.02 {
-                                matching_dims = Some((w, h));
+                                all_matching.push((w, h));
                             }
                         }
                     }
+
+                    let matching_dims = all_matching
+                        .iter()
+                        .copied()
+                        .filter(|&(w, h)| w.min(h) <= src_short)
+                        .max_by_key(|&(w, h)| w.min(h))
+                        .or_else(|| all_matching.first().copied());
 
                     if let Some((dw, dh)) = matching_dims {
                         if *canvas == Canvas::Keep && (src_short < dw.min(dh)) {
@@ -255,5 +261,58 @@ mod tests {
         );
         assert_eq!((w, h), (720, 1280));
         assert_eq!(up, None);
+    }
+
+    #[test]
+    fn target_auto_preserves_youtube_4k_and_1440p() {
+        let reg = ProfileRegistry::new();
+        let yt = reg.get_profile("youtube-standard").unwrap();
+        let tiktok = reg.get_profile("tiktok-vertical").unwrap();
+
+        // 2160p -> 3840x2160 (Keep and Ratio16x9)
+        let ((w, h), up) =
+            compute_target_size_and_upscale(3840, 2160, &Canvas::Keep, yt, ResolutionChoice::Auto);
+        assert_eq!((w, h), (3840, 2160));
+        assert_eq!(up, None);
+
+        let ((w, h), up) = compute_target_size_and_upscale(
+            3840,
+            2160,
+            &Canvas::Ratio16x9,
+            yt,
+            ResolutionChoice::Auto,
+        );
+        assert_eq!((w, h), (3840, 2160));
+        assert_eq!(up, None);
+
+        // 1440p -> 2560x1440
+        let ((w, h), up) =
+            compute_target_size_and_upscale(2560, 1440, &Canvas::Keep, yt, ResolutionChoice::Auto);
+        assert_eq!((w, h), (2560, 1440));
+        assert_eq!(up, None);
+
+        // 1080p -> 1920x1080
+        let ((w, h), up) =
+            compute_target_size_and_upscale(1920, 1080, &Canvas::Keep, yt, ResolutionChoice::Auto);
+        assert_eq!((w, h), (1920, 1080));
+        assert_eq!(up, None);
+
+        // 720p Keep -> 1280x720 (no upscale)
+        let ((w, h), up) =
+            compute_target_size_and_upscale(1280, 720, &Canvas::Keep, yt, ResolutionChoice::Auto);
+        assert_eq!((w, h), (1280, 720));
+        assert_eq!(up, None);
+
+        // TikTok (only 1080x1920 listed) unchanged for 1080x1920 and 720x1280 Keep
+        let (w, h) = compute_target_size(
+            1080,
+            1920,
+            &Canvas::Ratio9x16,
+            tiktok,
+            ResolutionChoice::Auto,
+        );
+        assert_eq!((w, h), (1080, 1920));
+        let (w, h) = compute_target_size(720, 1280, &Canvas::Keep, tiktok, ResolutionChoice::Auto);
+        assert_eq!((w, h), (720, 1280));
     }
 }

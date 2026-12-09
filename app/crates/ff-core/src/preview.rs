@@ -95,7 +95,8 @@ where
         2 | 4 | 6 => preview_frames_count,
         _ => 4,
     };
-    let settings_hash = compute_settings_hash(settings, media.size_bytes, 0, target_frames);
+    let mtime_sec = crate::media_cache::file_mtime_sec(source_path);
+    let settings_hash = compute_settings_hash(settings, media.size_bytes, mtime_sec, target_frames);
     let preview_dir = cache_dir
         .join("previews")
         .join(source_hash)

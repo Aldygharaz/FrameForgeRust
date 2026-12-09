@@ -33,6 +33,7 @@ pub struct BatchSkippedFile {
     pub reason: String,
 }
 
+#[derive(Debug, Clone)]
 pub struct Expected {
     pub target_width: u32,
     pub target_height: u32,
@@ -45,6 +46,7 @@ pub struct Expected {
     pub duration_s: f64,
 }
 
+#[derive(Debug, Clone)]
 pub struct BuiltPlan {
     pub summary: PlanSummary,
     pub passes: Vec<Vec<String>>,
@@ -125,6 +127,23 @@ pub fn build_plan(
         )
     })?;
 
+    // Validate custom canvas bounds & parity (E16)
+    if let crate::types::Canvas::Custom { width, height } = settings.canvas {
+        if !(144..=4096).contains(&width)
+            || !(144..=4096).contains(&height)
+            || width % 2 != 0
+            || height % 2 != 0
+        {
+            return Err(AppError::new(
+                ErrorCode::InvalidSettings,
+                format!(
+                    "Custom canvas size {width}x{height} must use even numbers between 144 and 4096."
+                ),
+                None,
+            ));
+        }
+    }
+
     // 1. Target size (A10.1)
     let ((tw, th), upscale) = target::compute_target_size_and_upscale(
         video.display_width,
@@ -200,7 +219,7 @@ pub fn build_plan(
         .unwrap_or(false);
 
     let (output_path, replaces_existing) = naming::resolve_output_path(
-        &file.name,
+        &file.stem,
         &settings.profile_id,
         tw,
         th,
@@ -213,7 +232,7 @@ pub fn build_plan(
     let output_name = output_path
         .file_name()
         .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_else(|| format!("{}_{tw}x{th}.mp4", file.name,));
+        .unwrap_or_else(|| format!("{}_{tw}x{th}.mp4", file.stem));
 
     let output_part_path = output_path.with_extension("mp4.ffpart");
 
@@ -268,8 +287,8 @@ pub fn build_plan(
     // 8. Size estimate (A12)
     let estimate = estimate::estimate_size(dec.mode, media, profile, None);
 
-    // 9. Settings hash (A10.7)
-    let mtime = 0; // Or file metadata mtime
+    // 9. Settings hash (A10.7 + E7 real mtime)
+    let mtime = crate::media_cache::file_mtime_sec(source_path);
     let preview_frames = ctx.app_settings.map(|s| s.preview_frames).unwrap_or(4);
     let settings_hash =
         hash::compute_settings_hash(&effective_settings, media.size_bytes, mtime, preview_frames);
@@ -779,8 +798,10 @@ mod tests {
             error: None,
         };
 
-        let mut app_settings = AppSettings::default();
-        app_settings.output_dir = "D:\\AppExportsFolder".into();
+        let app_settings = AppSettings {
+            output_dir: "D:\\AppExportsFolder".into(),
+            ..Default::default()
+        };
 
         let export_settings = ExportSettings {
             profile_id: "youtube-standard".into(),
@@ -845,9 +866,11 @@ mod tests {
             error: None,
         };
 
-        let mut app_settings = AppSettings::default();
-        app_settings.encoder = EncoderChoice::Named {
-            name: "h264_nvenc".into(),
+        let app_settings = AppSettings {
+            encoder: EncoderChoice::Named {
+                name: "h264_nvenc".into(),
+            },
+            ..Default::default()
         };
 
         let export_settings = ExportSettings {
@@ -916,8 +939,10 @@ mod tests {
             error: None,
         };
 
-        let mut app_settings_6 = AppSettings::default();
-        app_settings_6.thread_limit = 6;
+        let app_settings_6 = AppSettings {
+            thread_limit: 6,
+            ..Default::default()
+        };
 
         let export_settings = ExportSettings {
             profile_id: "tiktok-vertical".into(),
@@ -954,8 +979,10 @@ mod tests {
         );
 
         // When thread_limit is 0 -> no -threads
-        let mut app_settings_0 = AppSettings::default();
-        app_settings_0.thread_limit = 0;
+        let app_settings_0 = AppSettings {
+            thread_limit: 0,
+            ..Default::default()
+        };
         let ctx_0 = PlanCtx {
             reserved_paths: &reserved,
             preview_hash: None,
@@ -1144,5 +1171,201 @@ mod tests {
             vf_arg
         );
         assert!(pos_scale < pos_cas, "Scale must precede cas: {}", vf_arg);
+    }
+
+    #[test]
+    fn output_name_uses_stem_not_extension() {
+        let registry = ProfileRegistry::new();
+        let profile = registry.get_profile("tiktok-vertical").unwrap();
+        let tools = ToolsStatus {
+            ffmpeg: None,
+            ffprobe: None,
+            encoders: Vec::new(),
+            filters: Vec::new(),
+            ok: true,
+            problem: None,
+        };
+        let file = FileEntry {
+            id: "f_clip".into(),
+            path: "C:\\videos\\clip.mp4".into(),
+            name: "clip.mp4".into(),
+            stem: "clip".into(),
+            size_bytes: 1_000_000,
+            state: FileState::Ready,
+            media: Some(dummy_media()),
+            quality: None,
+            thumb_path: None,
+            poster_path: None,
+            error: None,
+        };
+        let export_settings = ExportSettings {
+            profile_id: "tiktok-vertical".into(),
+            action: Action::Optimize,
+            canvas: Canvas::Ratio9x16,
+            fit: Fit::Fit,
+            enhance: None,
+            quality: QualityMode::Balanced,
+            video_codec: VideoCodecChoice::H264,
+            force_cfr: false,
+            deinterlace: None,
+            audio: AudioChoice::Auto,
+            output_dir: Some("C:\\out".into()),
+            encoder: EncoderChoice::Cpu,
+            resolution: ResolutionChoice::Auto,
+        };
+        let reserved = HashSet::new();
+        let ctx = PlanCtx {
+            reserved_paths: &reserved,
+            preview_hash: None,
+            temp_jobs_dir: None,
+            app_settings: None,
+        };
+        let plan = build_plan(&file, profile, &export_settings, &tools, &ctx).unwrap();
+        assert_eq!(
+            plan.summary.output_name,
+            "clip_tiktok-vertical_1080x1920.mp4"
+        );
+        assert!(!plan.summary.output_name.contains(".mp4_"));
+    }
+
+    #[test]
+    fn plan_rejects_invalid_custom_canvas() {
+        let registry = ProfileRegistry::new();
+        let profile = registry.get_profile("youtube-standard").unwrap();
+        let tools = ToolsStatus {
+            ffmpeg: None,
+            ffprobe: None,
+            encoders: Vec::new(),
+            filters: Vec::new(),
+            ok: true,
+            problem: None,
+        };
+        let file = FileEntry {
+            id: "f1".into(),
+            path: "C:\\videos\\f1.mp4".into(),
+            name: "f1.mp4".into(),
+            stem: "f1".into(),
+            size_bytes: 1_000_000,
+            state: FileState::Ready,
+            media: Some(dummy_media()),
+            quality: None,
+            thumb_path: None,
+            poster_path: None,
+            error: None,
+        };
+        let reserved = HashSet::new();
+        let ctx = PlanCtx {
+            reserved_paths: &reserved,
+            preview_hash: None,
+            temp_jobs_dir: None,
+            app_settings: None,
+        };
+        for (w, h) in [(1081, 1920), (1080, 1921), (100, 1920), (4098, 1920)] {
+            let mut export_settings = ExportSettings {
+                profile_id: "youtube-standard".into(),
+                action: Action::Optimize,
+                canvas: Canvas::Custom {
+                    width: w,
+                    height: h,
+                },
+                fit: Fit::Fit,
+                enhance: None,
+                quality: QualityMode::Balanced,
+                video_codec: VideoCodecChoice::H264,
+                force_cfr: false,
+                deinterlace: None,
+                audio: AudioChoice::Auto,
+                output_dir: Some("C:\\out".into()),
+                encoder: EncoderChoice::Cpu,
+                resolution: ResolutionChoice::Auto,
+            };
+            export_settings.canvas = Canvas::Custom {
+                width: w,
+                height: h,
+            };
+            let err = build_plan(&file, profile, &export_settings, &tools, &ctx).unwrap_err();
+            assert_eq!(err.code, ErrorCode::InvalidSettings);
+        }
+    }
+
+    #[tokio::test]
+    async fn app_and_cli_produce_identical_plan_summary() {
+        let registry = ProfileRegistry::new();
+        let profile = registry.get_profile("tiktok-vertical").unwrap();
+        let tools = ToolsStatus {
+            ffmpeg: None,
+            ffprobe: None,
+            encoders: Vec::new(),
+            filters: Vec::new(),
+            ok: true,
+            problem: None,
+        };
+        let mut media = dummy_media();
+        if let Some(v) = media.video.as_mut() {
+            v.width = 720;
+            v.height = 1280;
+            v.display_width = 720;
+            v.display_height = 1280;
+            v.orientation = Orientation::Vertical;
+        }
+        let file = FileEntry {
+            id: "f_720".into(),
+            path: "C:\\videos\\clip.mov".into(),
+            name: "clip.mov".into(),
+            stem: "clip".into(),
+            size_bytes: 1_000_000,
+            state: FileState::Ready,
+            media: Some(media),
+            quality: None,
+            thumb_path: None,
+            poster_path: None,
+            error: None,
+        };
+        let tmp = std::env::temp_dir().join(format!("ff_same_plan_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let app_settings = AppSettings {
+            output_dir: tmp.to_string_lossy().to_string(),
+            ..Default::default()
+        };
+        let export_settings = ExportSettings {
+            profile_id: "tiktok-vertical".into(),
+            action: Action::Optimize,
+            canvas: Canvas::Ratio9x16,
+            fit: Fit::Fit,
+            enhance: None,
+            quality: QualityMode::Balanced,
+            video_codec: VideoCodecChoice::H264,
+            force_cfr: false,
+            deinterlace: None,
+            audio: AudioChoice::Auto,
+            output_dir: None,
+            encoder: EncoderChoice::Cpu,
+            resolution: ResolutionChoice::Hd1080,
+        };
+        let reserved = HashSet::new();
+        let ctx = PlanCtx {
+            reserved_paths: &reserved,
+            preview_hash: None,
+            temp_jobs_dir: None,
+            app_settings: Some(&app_settings),
+        };
+        let direct = build_plan(&file, profile, &export_settings, &tools, &ctx).unwrap();
+
+        let jm = crate::JobManager::new(
+            1,
+            PathBuf::from("ffmpeg"),
+            PathBuf::from("ffprobe"),
+            tmp.join("jobs"),
+            std::sync::Arc::new(|_| {}),
+        );
+        jm.set_tools(tools);
+        jm.set_app_settings(app_settings.clone());
+        let job = jm
+            .enqueue_with_preview(&file, &registry, export_settings, None, Some(&app_settings))
+            .await
+            .unwrap();
+        let _ = jm.cancel_job(&job.id).await;
+        assert_eq!(direct.summary, job.plan);
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

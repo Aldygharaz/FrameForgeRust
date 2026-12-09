@@ -375,7 +375,12 @@ async fn enhanced_export_validates() {
         error: None,
     };
 
-    let hash = crate::plan::hash::compute_settings_hash(&settings, file_entry.size_bytes, 0, 4);
+    let hash = crate::plan::hash::compute_settings_hash(
+        &settings,
+        file_entry.size_bytes,
+        crate::media_cache::file_mtime_sec(&video_path),
+        4,
+    );
     let job = jm
         .enqueue_with_preview(&file_entry, &registry, settings, Some(&hash), None)
         .await
@@ -390,10 +395,10 @@ async fn enhanced_export_validates() {
         if let Some(j) = guard.get(&job_id) {
             match &j.state {
                 JobState::Done
-                | JobState::DoneWithWarnings { .. }
-                | JobState::Failed { .. }
+                | JobState::DoneWithWarnings
+                | JobState::Failed
                 | JobState::Cancelled => {
-                    final_state = Some(j.state.clone());
+                    final_state = Some(j.state);
                     break;
                 }
                 _ => {}
@@ -404,7 +409,7 @@ async fn enhanced_export_validates() {
     assert!(
         matches!(
             final_state,
-            Some(JobState::Done) | Some(JobState::DoneWithWarnings { .. })
+            Some(JobState::Done) | Some(JobState::DoneWithWarnings)
         ),
         "Enhanced export should succeed and validate, got: {:?}",
         final_state
@@ -512,7 +517,12 @@ async fn export_720p_to_hd_1080_integration() {
         error: None,
     };
 
-    let hash = crate::plan::hash::compute_settings_hash(&settings, file_entry.size_bytes, 0, 4);
+    let hash = crate::plan::hash::compute_settings_hash(
+        &settings,
+        file_entry.size_bytes,
+        crate::media_cache::file_mtime_sec(&input_path),
+        4,
+    );
     let job = jm
         .enqueue_with_preview(&file_entry, &registry, settings, Some(&hash), None)
         .await
@@ -528,10 +538,10 @@ async fn export_720p_to_hd_1080_integration() {
         if let Some(j) = guard.get(&job_id) {
             match &j.state {
                 JobState::Done
-                | JobState::DoneWithWarnings { .. }
-                | JobState::Failed { .. }
+                | JobState::DoneWithWarnings
+                | JobState::Failed
                 | JobState::Cancelled => {
-                    final_state = Some(j.state.clone());
+                    final_state = Some(j.state);
                     final_report = j.report.clone();
                     break;
                 }
@@ -544,7 +554,7 @@ async fn export_720p_to_hd_1080_integration() {
     assert!(
         matches!(
             final_state,
-            Some(JobState::Done) | Some(JobState::DoneWithWarnings { .. })
+            Some(JobState::Done) | Some(JobState::DoneWithWarnings)
         ),
         "720p HD export should succeed, got state: {:?}",
         final_state

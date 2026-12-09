@@ -1,0 +1,7 @@
+{
+  "bundle": {
+    "resources": {
+      "../target/release/frameforge-cli.exe": "frameforge-cli.exe"
+    }
+  }
+}

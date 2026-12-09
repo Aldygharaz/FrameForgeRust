@@ -2,6 +2,7 @@ import { useState, useEffect, type FC } from 'react';
 import { getVersion } from '@tauri-apps/api/app';
 import { useStore } from '../../store';
 import { S } from '../../strings';
+import { api } from '../../lib/tauri';
 import { LabelCaps } from '../../components/ui/LabelCaps';
 import { Button } from '../../components/ui/Button';
 
@@ -94,21 +95,37 @@ Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of
 ];
 
 export const AboutScreen: FC = () => {
-  const { tools } = useStore();
+  const tools = useStore((s) => s.tools);
   const [appVersion, setAppVersion] = useState('0.1.0');
   const [showLicenses, setShowLicenses] = useState(false);
   const [licensesText, setLicensesText] = useState<string>('');
+  const [cliPath, setCliPath] = useState<string>('frameforge-cli.exe');
+  const [copiedCli, setCopiedCli] = useState(false);
 
   useEffect(() => {
     getVersion()
       .then((ver) => setAppVersion(ver))
       .catch(() => setAppVersion('0.1.0'));
 
+    api
+      .getCliPath()
+      .then((p) => {
+        if (p) setCliPath(p);
+      })
+      .catch(() => {});
+
     fetch('/THIRD_PARTY_LICENSES.md')
       .then((res) => (res.ok ? res.text() : ''))
       .then((text) => setLicensesText(text))
       .catch(() => setLicensesText(''));
   }, []);
+
+  const handleCopyCliPath = () => {
+    navigator.clipboard?.writeText(cliPath).then(() => {
+      setCopiedCli(true);
+      setTimeout(() => setCopiedCli(false), 1800);
+    }).catch(() => {});
+  };
 
   const ffmpegVersion = tools?.ffmpeg?.version ?? '7.1';
 
@@ -149,6 +166,18 @@ export const AboutScreen: FC = () => {
         <p className="text-[13px] text-text-muted leading-relaxed m-0">
           {S.about.localOnly}
         </p>
+        <div className="flex flex-wrap items-center gap-2 text-[12px] text-text-muted">
+          <span>{S.about.commandLineLabel}</span>
+          <code className="font-mono text-text selectable">{cliPath}</code>
+          <span>·</span>
+          <button
+            type="button"
+            onClick={handleCopyCliPath}
+            className="text-[12px] text-ivory hover:underline cursor-pointer bg-transparent border-0 p-0 focus-visible:outline-2 focus-visible:outline-ivory focus-visible:outline-offset-2"
+          >
+            {copiedCli ? S.about.copiedPath : S.about.copyPath}
+          </button>
+        </div>
 
         {/* Component Table */}
         <div className="p-4 rounded-card bg-raised flex flex-col gap-3 border border-line mt-2">

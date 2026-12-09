@@ -8,7 +8,7 @@ import { JobRow } from './JobRow';
 import { JobDetail } from './JobDetail';
 
 export const QueueScreen: FC = () => {
-  const { setScreen } = useStore();
+  const setScreen = useStore((s) => s.setScreen);
   const jobs = useStore((s) => s.jobs);
   const jobOrder = useStore((s) => s.jobOrder);
   const selectedJobId = useStore((s) => s.selectedJobId);

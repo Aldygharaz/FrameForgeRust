@@ -1,0 +1,15 @@
+[package]
+name = "ff-cli"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "frameforge-cli"
+path = "src/main.rs"
+
+[dependencies]
+ff-core = { path = "../ff-core" }
+clap = { version = "4", features = ["derive"] }
+tokio = { workspace = true, features = ["signal"] }
+serde.workspace = true
+serde_json.workspace = true

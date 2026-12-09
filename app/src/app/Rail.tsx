@@ -4,7 +4,8 @@ import { useStore, Screen } from '../store';
 import { S } from '../strings';
 
 export const Rail: FC = () => {
-  const { screen, setScreen } = useStore();
+  const screen = useStore((s) => s.screen);
+  const setScreen = useStore((s) => s.setScreen);
   const jobs = useStore((s) => s.jobs);
 
   const hasRunningJobs = Object.values(jobs).some(

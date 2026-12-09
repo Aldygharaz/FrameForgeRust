@@ -12,6 +12,21 @@ pub fn generate_cache_hash(path: &Path, size_bytes: u64, mtime_sec: u64) -> Stri
     hex[..16].to_string()
 }
 
+/// Returns the file's modification time in whole Unix seconds, or 0 if unavailable.
+pub fn file_mtime_sec(path: &Path) -> u64 {
+    std::fs::metadata(path)
+        .ok()
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Computes a collision-resistant cache key for a source media file using path, size, and mtime.
+pub fn source_cache_hash(path: &Path, size_bytes: u64) -> String {
+    generate_cache_hash(path, size_bytes, file_mtime_sec(path))
+}
+
 pub async fn generate_thumb_and_poster(
     tools: &ToolsStatus,
     video_path: &Path,
@@ -44,7 +59,9 @@ pub async fn generate_thumb_and_poster(
     let _ = tokio::fs::create_dir_all(&posters_dir).await;
 
     let thumb_out = thumbs_dir.join(format!("{hash}.jpg"));
+    let thumb_tmp = thumbs_dir.join(format!("{hash}.tmp.jpg"));
     let poster_out = posters_dir.join(format!("{hash}.jpg"));
+    let poster_tmp = posters_dir.join(format!("{hash}.tmp.jpg"));
 
     let timestamp_str = duration_s
         .map(|d| format!("{:.2}", (d * 0.1).max(0.1)))
@@ -52,11 +69,11 @@ pub async fn generate_thumb_and_poster(
 
     let video_path_str = video_path.to_string_lossy().to_string();
 
-    // 1. Generate Thumbnail (320px wide)
+    // 1. Generate Thumbnail (320px wide) via atomic temp file + rename
     let thumb_path_str = if tokio::fs::try_exists(&thumb_out).await.unwrap_or(false) {
         Some(thumb_out.to_string_lossy().to_string())
     } else {
-        let thumb_out_str = thumb_out.to_string_lossy().to_string();
+        let thumb_tmp_str = thumb_tmp.to_string_lossy().to_string();
         let thumb_args = [
             "-hide_banner",
             "-nostdin",
@@ -73,7 +90,7 @@ pub async fn generate_thumb_and_poster(
             "-q:v",
             "4",
             "-y",
-            &thumb_out_str,
+            &thumb_tmp_str,
         ];
         let res = run_capture(ffmpeg_path, &thumb_args, Duration::from_secs(10)).await;
         let success = match res {
@@ -94,7 +111,7 @@ pub async fn generate_thumb_and_poster(
                     "-q:v",
                     "4",
                     "-y",
-                    &thumb_out_str,
+                    &thumb_tmp_str,
                 ];
                 run_capture(ffmpeg_path, &fallback_args, Duration::from_secs(10))
                     .await
@@ -103,18 +120,22 @@ pub async fn generate_thumb_and_poster(
             }
         };
 
-        if success && tokio::fs::try_exists(&thumb_out).await.unwrap_or(false) {
+        if success
+            && tokio::fs::try_exists(&thumb_tmp).await.unwrap_or(false)
+            && tokio::fs::rename(&thumb_tmp, &thumb_out).await.is_ok()
+        {
             Some(thumb_out.to_string_lossy().to_string())
         } else {
+            let _ = tokio::fs::remove_file(&thumb_tmp).await;
             None
         }
     };
 
-    // 2. Generate Poster Frame (long side <= 1920)
+    // 2. Generate Poster Frame (long side <= 1920) via atomic temp file + rename
     let poster_path_str = if tokio::fs::try_exists(&poster_out).await.unwrap_or(false) {
         Some(poster_out.to_string_lossy().to_string())
     } else {
-        let poster_out_str = poster_out.to_string_lossy().to_string();
+        let poster_tmp_str = poster_tmp.to_string_lossy().to_string();
         let poster_args = [
             "-hide_banner",
             "-nostdin",
@@ -131,7 +152,7 @@ pub async fn generate_thumb_and_poster(
             "-q:v",
             "3",
             "-y",
-            &poster_out_str,
+            &poster_tmp_str,
         ];
         let res = run_capture(ffmpeg_path, &poster_args, Duration::from_secs(10)).await;
         let success = match res {
@@ -151,7 +172,7 @@ pub async fn generate_thumb_and_poster(
                     "-q:v",
                     "3",
                     "-y",
-                    &poster_out_str,
+                    &poster_tmp_str,
                 ];
                 run_capture(ffmpeg_path, &fallback_args, Duration::from_secs(10))
                     .await
@@ -160,9 +181,13 @@ pub async fn generate_thumb_and_poster(
             }
         };
 
-        if success && tokio::fs::try_exists(&poster_out).await.unwrap_or(false) {
+        if success
+            && tokio::fs::try_exists(&poster_tmp).await.unwrap_or(false)
+            && tokio::fs::rename(&poster_tmp, &poster_out).await.is_ok()
+        {
             Some(poster_out.to_string_lossy().to_string())
         } else {
+            let _ = tokio::fs::remove_file(&poster_tmp).await;
             None
         }
     };

@@ -438,9 +438,12 @@ where
             if m.block.is_none() {
                 m.block = block_mean;
             }
-            eprintln!(
+            tracing::debug!(
                 "[METRICS] segment {}: y_dif={:?}, blur={:?}, block={:?}",
-                i, m.y_dif, m.blur, m.block
+                i,
+                m.y_dif,
+                m.blur,
+                m.block
             );
             segment_metrics.push(m);
         } else {

@@ -14,7 +14,8 @@ interface EmptyStateProps {
 }
 
 export const EmptyState: FC<EmptyStateProps> = ({ isDragOver = false }) => {
-  const { tools, setTools } = useStore();
+  const tools = useStore((s) => s.tools);
+  const setTools = useStore((s) => s.setTools);
   const toolsMissing = tools ? !tools.ok : false;
 
   const handleChooseFfmpeg = async () => {

@@ -10,10 +10,10 @@ use tokio_util::sync::CancellationToken;
 
 use crate::error::{AppError, ErrorCode};
 use crate::exec::{run_streaming, ProgressTick, RunError};
-use crate::plan::{build_plan, PlanCtx};
+use crate::plan::{build_plan, BuiltPlan, PlanCtx};
 use crate::profiles::ProfileRegistry;
 use crate::types::{
-    AppSettings, EncoderChoice, ExportSettings, FileEntry, Job, JobState, ValidationResult,
+    AppSettings, ExportSettings, FileEntry, Job, JobState, ToolsStatus, ValidationResult,
 };
 use crate::validate::validate_output;
 
@@ -33,6 +33,7 @@ impl Drop for ActiveJobGuard {
 
 pub struct JobManager {
     pub jobs: Arc<RwLock<IndexMap<String, Job>>>,
+    plans: Arc<Mutex<HashMap<String, BuiltPlan>>>,
     tx: mpsc::Sender<String>,
     rx: Arc<std::sync::Mutex<Option<mpsc::Receiver<String>>>>,
     cancels: Arc<Mutex<HashMap<String, CancellationToken>>>,
@@ -42,6 +43,7 @@ pub struct JobManager {
     emit: JobEmitter,
     ffmpeg_path: Arc<std::sync::RwLock<PathBuf>>,
     ffprobe_path: Arc<std::sync::RwLock<PathBuf>>,
+    tools: Arc<std::sync::RwLock<Option<ToolsStatus>>>,
     app_settings: Arc<std::sync::RwLock<AppSettings>>,
     cache_jobs_dir: PathBuf,
 }
@@ -56,6 +58,7 @@ impl JobManager {
     ) -> Self {
         let (tx, rx) = mpsc::channel::<String>(256);
         let jobs = Arc::new(RwLock::new(IndexMap::new()));
+        let plans = Arc::new(Mutex::new(HashMap::new()));
         let cancels = Arc::new(Mutex::new(HashMap::new()));
         let active_jobs = Arc::new(AtomicUsize::new(0));
         let max_concurrent_atomic = Arc::new(AtomicUsize::new(max_concurrent.max(1)));
@@ -63,6 +66,7 @@ impl JobManager {
         let rx_holder = Arc::new(std::sync::Mutex::new(Some(rx)));
         let ffmpeg_arc = Arc::new(std::sync::RwLock::new(ffmpeg_path));
         let ffprobe_arc = Arc::new(std::sync::RwLock::new(ffprobe_path));
+        let tools_arc = Arc::new(std::sync::RwLock::new(None));
         let app_settings_arc = Arc::new(std::sync::RwLock::new(AppSettings::default()));
 
         // If a Tokio runtime is already available on the current thread, start worker immediately.
@@ -70,6 +74,7 @@ impl JobManager {
             if let Ok(mut guard) = rx_holder.lock() {
                 if let Some(mut rx_taken) = guard.take() {
                     let jobs_clone = jobs.clone();
+                    let plans_clone = plans.clone();
                     let cancels_clone = cancels.clone();
                     let active_clone = active_jobs.clone();
                     let max_clone = max_concurrent_atomic.clone();
@@ -87,6 +92,7 @@ impl JobManager {
                             max_clone,
                             notify_clone,
                             jobs_clone,
+                            plans_clone,
                             cancels_clone,
                             ffmpeg_clone,
                             ffprobe_clone,
@@ -102,6 +108,7 @@ impl JobManager {
 
         Self {
             jobs,
+            plans,
             tx,
             rx: rx_holder,
             cancels,
@@ -111,9 +118,27 @@ impl JobManager {
             emit,
             ffmpeg_path: ffmpeg_arc,
             ffprobe_path: ffprobe_arc,
+            tools: tools_arc,
             app_settings: app_settings_arc,
             cache_jobs_dir,
         }
+    }
+
+    pub fn set_tools(&self, tools: ToolsStatus) {
+        if let (Some(f), Some(p)) = (tools.ffmpeg_path(), tools.ffprobe_path()) {
+            self.set_tool_paths(f, p);
+        }
+        if let Ok(mut lock) = self.tools.write() {
+            *lock = Some(tools);
+        }
+    }
+
+    pub fn get_tools(&self) -> Option<ToolsStatus> {
+        self.tools.read().ok().and_then(|t| t.clone())
+    }
+
+    pub async fn get_built_plan(&self, id: &str) -> Option<BuiltPlan> {
+        self.plans.lock().await.get(id).cloned()
     }
 
     pub fn set_tool_paths(&self, ffmpeg: PathBuf, ffprobe: PathBuf) {
@@ -161,6 +186,7 @@ impl JobManager {
         if let Ok(mut guard) = self.rx.lock() {
             if let Some(mut rx_taken) = guard.take() {
                 let jobs_clone = self.jobs.clone();
+                let plans_clone = self.plans.clone();
                 let cancels_clone = self.cancels.clone();
                 let active_clone = self.active_jobs.clone();
                 let max_clone = self.max_concurrent.clone();
@@ -178,6 +204,7 @@ impl JobManager {
                         max_clone,
                         notify_clone,
                         jobs_clone,
+                        plans_clone,
                         cancels_clone,
                         ffmpeg_clone,
                         ffprobe_clone,
@@ -198,6 +225,7 @@ impl JobManager {
         max_concurrent: Arc<AtomicUsize>,
         notify: Arc<Notify>,
         jobs: Arc<RwLock<IndexMap<String, Job>>>,
+        plans: Arc<Mutex<HashMap<String, BuiltPlan>>>,
         cancels: Arc<Mutex<HashMap<String, CancellationToken>>>,
         ffmpeg: Arc<std::sync::RwLock<PathBuf>>,
         ffprobe: Arc<std::sync::RwLock<PathBuf>>,
@@ -207,6 +235,11 @@ impl JobManager {
     ) {
         while let Some(job_id) = rx.recv().await {
             loop {
+                // Register waiter before loading counters to avoid lost wakeups (E16)
+                let notified = notify.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
+
                 let cur = active_jobs.load(Ordering::SeqCst);
                 let max = max_concurrent.load(Ordering::SeqCst);
                 if cur < max {
@@ -217,7 +250,7 @@ impl JobManager {
                         break;
                     }
                 } else {
-                    notify.notified().await;
+                    notified.await;
                 }
             }
 
@@ -227,6 +260,7 @@ impl JobManager {
             };
 
             let jobs_ref = jobs.clone();
+            let plans_ref = plans.clone();
             let cancels_ref = cancels.clone();
             let emit_ref = emit.clone();
             let ffmpeg_ref = ffmpeg.read().map(|p| p.clone()).unwrap_or_default();
@@ -239,6 +273,7 @@ impl JobManager {
                 Self::run_job(
                     job_id,
                     jobs_ref,
+                    plans_ref,
                     cancels_ref,
                     ffmpeg_ref,
                     ffprobe_ref,
@@ -266,6 +301,26 @@ impl JobManager {
         file: &FileEntry,
         profile_registry: &ProfileRegistry,
         settings: ExportSettings,
+        preview_hash: Option<&str>,
+        app_settings: Option<&crate::types::AppSettings>,
+    ) -> Result<Job, AppError> {
+        self.enqueue_with_tools(
+            file,
+            profile_registry,
+            settings,
+            None,
+            preview_hash,
+            app_settings,
+        )
+        .await
+    }
+
+    pub async fn enqueue_with_tools(
+        &self,
+        file: &FileEntry,
+        profile_registry: &ProfileRegistry,
+        settings: ExportSettings,
+        tools_override: Option<&ToolsStatus>,
         preview_hash: Option<&str>,
         app_settings: Option<&crate::types::AppSettings>,
     ) -> Result<Job, AppError> {
@@ -311,24 +366,32 @@ impl JobManager {
             app_settings: Some(effective_settings),
         };
 
-        let (cur_ffmpeg, cur_ffprobe) = self.get_tool_paths();
-        let tools = crate::types::ToolsStatus {
-            ffmpeg: Some(crate::types::ToolInfo {
-                path: cur_ffmpeg.to_string_lossy().to_string(),
-                version: "7.0".into(),
-                is_master_build: false,
-                configuration: String::new(),
-            }),
-            ffprobe: Some(crate::types::ToolInfo {
-                path: cur_ffprobe.to_string_lossy().to_string(),
-                version: "7.0".into(),
-                is_master_build: false,
-                configuration: String::new(),
-            }),
-            encoders: Vec::new(),
-            filters: Vec::new(),
-            ok: true,
-            problem: None,
+        let tools = match tools_override {
+            Some(t) => t.clone(),
+            None => match self.get_tools() {
+                Some(t) => t,
+                None => {
+                    let (cur_ffmpeg, cur_ffprobe) = self.get_tool_paths();
+                    ToolsStatus {
+                        ffmpeg: Some(crate::types::ToolInfo {
+                            path: cur_ffmpeg.to_string_lossy().to_string(),
+                            version: "7.0".into(),
+                            is_master_build: false,
+                            configuration: String::new(),
+                        }),
+                        ffprobe: Some(crate::types::ToolInfo {
+                            path: cur_ffprobe.to_string_lossy().to_string(),
+                            version: "7.0".into(),
+                            is_master_build: false,
+                            configuration: String::new(),
+                        }),
+                        encoders: Vec::new(),
+                        filters: Vec::new(),
+                        ok: true,
+                        problem: None,
+                    }
+                }
+            },
         };
 
         let built = build_plan(file, profile, &settings, &tools, &plan_ctx)?;
@@ -350,7 +413,7 @@ impl JobManager {
             profile_id: settings.profile_id.clone(),
             profile_name: profile.name.clone(),
             settings,
-            plan: built.summary,
+            plan: built.summary.clone(),
             state: JobState::Queued,
             progress: None,
             speed: None,
@@ -361,6 +424,11 @@ impl JobManager {
             report: None,
             error: None,
         };
+
+        {
+            let mut plans_guard = self.plans.lock().await;
+            plans_guard.insert(job.id.clone(), built);
+        }
 
         {
             let mut guard = self.jobs.write().await;
@@ -384,7 +452,7 @@ impl JobManager {
             return Ok(());
         }
 
-        // If it was still Queued, transition directly
+        // If it was still Queued, transition directly and drop stored plan
         let mut guard = self.jobs.write().await;
         if let Some(job) = guard.get_mut(id) {
             if job.state == JobState::Queued {
@@ -392,6 +460,8 @@ impl JobManager {
                 job.stage_line = "Cancelled".into();
                 job.finished_at = Some(chrono_rfc3339_now());
                 (self.emit)(job);
+                drop(guard);
+                self.plans.lock().await.remove(id);
             }
         }
 
@@ -410,6 +480,8 @@ impl JobManager {
                     | JobState::Cancelled
             ) {
                 guard.shift_remove(id);
+                drop(guard);
+                self.plans.lock().await.remove(id);
                 return Ok(());
             }
         }
@@ -421,13 +493,21 @@ impl JobManager {
     }
 
     pub async fn clear_finished(&self) -> Result<(), AppError> {
-        let mut guard = self.jobs.write().await;
-        guard.retain(|_, j| {
-            matches!(
-                j.state,
-                JobState::Queued | JobState::Preparing | JobState::Encoding | JobState::Validating
-            )
-        });
+        let active_ids: HashSet<String> = {
+            let mut guard = self.jobs.write().await;
+            guard.retain(|_, j| {
+                matches!(
+                    j.state,
+                    JobState::Queued
+                        | JobState::Preparing
+                        | JobState::Encoding
+                        | JobState::Validating
+                )
+            });
+            guard.keys().cloned().collect()
+        };
+        let mut plans_guard = self.plans.lock().await;
+        plans_guard.retain(|id, _| active_ids.contains(id));
         Ok(())
     }
 
@@ -440,6 +520,7 @@ impl JobManager {
     async fn run_job(
         job_id: String,
         jobs: Arc<RwLock<IndexMap<String, Job>>>,
+        plans: Arc<Mutex<HashMap<String, BuiltPlan>>>,
         cancels: Arc<Mutex<HashMap<String, CancellationToken>>>,
         ffmpeg: PathBuf,
         ffprobe: PathBuf,
@@ -453,10 +534,39 @@ impl JobManager {
             c_guard.insert(job_id.clone(), cancel_token.clone());
         }
 
+        Self::run_job_inner(
+            &job_id,
+            &jobs,
+            &plans,
+            cancel_token,
+            &ffmpeg,
+            &ffprobe,
+            &app_settings,
+            &cache_dir,
+            &emit,
+        )
+        .await;
+
+        cancels.lock().await.remove(&job_id);
+        plans.lock().await.remove(&job_id);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn run_job_inner(
+        job_id: &str,
+        jobs: &Arc<RwLock<IndexMap<String, Job>>>,
+        plans: &Arc<Mutex<HashMap<String, BuiltPlan>>>,
+        cancel_token: CancellationToken,
+        ffmpeg: &Path,
+        ffprobe: &Path,
+        app_settings: &AppSettings,
+        cache_dir: &Path,
+        emit: &JobEmitter,
+    ) {
         // 1. Preparing
         let job_copy = {
             let mut guard = jobs.write().await;
-            let job = match guard.get_mut(&job_id) {
+            let job = match guard.get_mut(job_id) {
                 Some(j) => j,
                 None => return,
             };
@@ -475,13 +585,31 @@ impl JobManager {
             job.clone()
         };
 
-        let temp_job_dir = cache_dir.join(&job_id);
+        let built = match plans.lock().await.remove(job_id) {
+            Some(b) => b,
+            None => {
+                Self::fail_job(
+                    job_id,
+                    jobs,
+                    AppError::new(
+                        ErrorCode::Internal,
+                        "Stored export plan not found for job.",
+                        Some(job_id.to_string()),
+                    ),
+                    emit,
+                )
+                .await;
+                return;
+            }
+        };
+
+        let temp_job_dir = cache_dir.join(job_id);
         let _ = std::fs::create_dir_all(&temp_job_dir);
 
-        let final_output = PathBuf::from(&job_copy.plan.output_path);
+        let final_output = PathBuf::from(&built.summary.output_path);
         let part_output = final_output.with_extension("mp4.ffpart");
 
-        let tools = crate::types::ToolsStatus {
+        let tools = ToolsStatus {
             ffmpeg: Some(crate::types::ToolInfo {
                 path: ffmpeg.to_string_lossy().to_string(),
                 version: "7.0".into(),
@@ -500,65 +628,21 @@ impl JobManager {
             problem: None,
         };
 
-        // Inspect source media for validation
+        // Inspect source media for validation (also verifies source still exists)
         let source_media =
             match crate::inspect::probe(&tools, Path::new(&job_copy.source_path)).await {
                 Ok(m) => m,
                 Err(e) => {
-                    Self::fail_job(&job_id, &jobs, e, &emit).await;
+                    let _ = std::fs::remove_dir_all(&temp_job_dir);
+                    Self::fail_job(job_id, jobs, e, emit).await;
                     return;
                 }
             };
 
-        // Prepare passes & expected from build_plan
-        let reg = ProfileRegistry::new();
-        let profile = match reg.get_profile(&job_copy.profile_id) {
-            Some(p) => p,
-            None => {
-                Self::fail_job(
-                    &job_id,
-                    &jobs,
-                    AppError::new(ErrorCode::ProfileInvalid, "Profile not found", None),
-                    &emit,
-                )
-                .await;
-                return;
-            }
-        };
-
-        let reserved = HashSet::new();
-        let plan_ctx = PlanCtx {
-            reserved_paths: &reserved,
-            preview_hash: None,
-            temp_jobs_dir: Some(&temp_job_dir),
-            app_settings: Some(&app_settings),
-        };
-        let dummy_file = FileEntry {
-            id: job_copy.file_id.clone(),
-            path: job_copy.source_path.clone(),
-            name: job_copy.source_stem.clone(),
-            stem: job_copy.source_stem.clone(),
-            size_bytes: source_media.size_bytes,
-            state: crate::types::FileState::Ready,
-            media: Some(source_media.clone()),
-            quality: None,
-            thumb_path: job_copy.thumb_path.clone(),
-            poster_path: None,
-            error: None,
-        };
-
-        let built = match build_plan(&dummy_file, profile, &job_copy.settings, &tools, &plan_ctx) {
-            Ok(b) => b,
-            Err(e) => {
-                Self::fail_job(&job_id, &jobs, e, &emit).await;
-                return;
-            }
-        };
-
         // 2. Encoding state
         {
             let mut guard = jobs.write().await;
-            if let Some(j) = guard.get_mut(&job_id) {
+            if let Some(j) = guard.get_mut(job_id) {
                 if let Err(e) = transition(j, JobState::Encoding) {
                     tracing::error!("{e}");
                 }
@@ -582,11 +666,11 @@ impl JobManager {
         for (pass_idx, pass_args) in built.passes.iter().enumerate() {
             let pass_num = pass_idx + 1;
             let jobs_tick = jobs.clone();
-            let job_id_tick = job_id.clone();
+            let job_id_tick = job_id.to_string();
             let emit_tick = emit.clone();
 
             let res = run_streaming(
-                &ffmpeg,
+                ffmpeg,
                 pass_args,
                 cancel_token.clone(),
                 |tick: ProgressTick| {
@@ -651,7 +735,7 @@ impl JobManager {
                     let _ = std::fs::remove_file(&part_output);
                     let _ = std::fs::remove_dir_all(&temp_job_dir);
                     let mut guard = jobs.write().await;
-                    if let Some(j) = guard.get_mut(&job_id) {
+                    if let Some(j) = guard.get_mut(job_id) {
                         let _ = transition(j, JobState::Cancelled);
                         j.stage_line = "Cancelled".into();
                         j.finished_at = Some(chrono_rfc3339_now());
@@ -662,7 +746,7 @@ impl JobManager {
                 Err(RunError::Failed { app_error, .. }) => {
                     let _ = std::fs::remove_file(&part_output);
                     let _ = std::fs::remove_dir_all(&temp_job_dir);
-                    Self::fail_job(&job_id, &jobs, app_error, &emit).await;
+                    Self::fail_job(job_id, jobs, app_error, emit).await;
                     return;
                 }
             }
@@ -671,7 +755,7 @@ impl JobManager {
         // 3. Validating
         {
             let mut guard = jobs.write().await;
-            if let Some(j) = guard.get_mut(&job_id) {
+            if let Some(j) = guard.get_mut(job_id) {
                 let _ = transition(j, JobState::Validating);
                 j.stage_line = "Checking output".into();
                 j.progress = Some(1.0);
@@ -679,10 +763,21 @@ impl JobManager {
             }
         }
 
-        let encoder_str = match &job_copy.settings.encoder {
-            EncoderChoice::Auto => "CPU (libx264)",
-            EncoderChoice::Cpu => "CPU",
-            EncoderChoice::Named { name } => name.as_str(),
+        let raw_encoder = built
+            .passes
+            .last()
+            .and_then(|pass| {
+                pass.windows(2)
+                    .find(|w| w[0] == "-c:v")
+                    .map(|w| w[1].clone())
+            })
+            .unwrap_or_else(|| "libx264".into());
+        let encoder_str = match raw_encoder.as_str() {
+            "copy" => "Stream copy",
+            "libx264" => "CPU (libx264)",
+            "libx265" => "CPU (libx265)",
+            "libsvtav1" => "CPU (libsvtav1)",
+            other => other,
         };
 
         let val_res = validate_output(
@@ -698,12 +793,34 @@ impl JobManager {
 
         match val_res {
             Ok(mut report) => {
-                // Rename part file to final output path
+                // Only overwrite an existing file when replace_existing is enabled (E6)
                 if final_output.exists() {
-                    let _ = std::fs::remove_file(&final_output);
+                    if app_settings.replace_existing {
+                        let _ = std::fs::remove_file(&final_output);
+                    } else {
+                        let _ = std::fs::remove_file(&part_output);
+                        let _ = std::fs::remove_dir_all(&temp_job_dir);
+                        Self::fail_job(
+                            job_id,
+                            jobs,
+                            AppError::new(
+                                ErrorCode::OutputCollision,
+                                format!(
+                                    "Output file already exists and Replace existing is off: {}",
+                                    final_output.display()
+                                ),
+                                None,
+                            ),
+                            emit,
+                        )
+                        .await;
+                        return;
+                    }
                 }
                 if let Err(e) = std::fs::rename(&part_output, &final_output) {
-                    Self::fail_job(&job_id, &jobs, AppError::from(e), &emit).await;
+                    let _ = std::fs::remove_file(&part_output);
+                    let _ = std::fs::remove_dir_all(&temp_job_dir);
+                    Self::fail_job(job_id, jobs, AppError::from(e), emit).await;
                     return;
                 }
                 report.output_path = final_output.to_string_lossy().to_string();
@@ -721,7 +838,7 @@ impl JobManager {
                 let _ = std::fs::remove_dir_all(&temp_job_dir);
 
                 let mut guard = jobs.write().await;
-                if let Some(j) = guard.get_mut(&job_id) {
+                if let Some(j) = guard.get_mut(job_id) {
                     let _ = transition(j, target_state);
                     j.finished_at = Some(chrono_rfc3339_now());
                     j.stage_line = if target_state == JobState::Done {
@@ -736,7 +853,7 @@ impl JobManager {
             Err(e) => {
                 let _ = std::fs::remove_file(&part_output);
                 let _ = std::fs::remove_dir_all(&temp_job_dir);
-                Self::fail_job(&job_id, &jobs, e, &emit).await;
+                Self::fail_job(job_id, jobs, e, emit).await;
             }
         }
     }

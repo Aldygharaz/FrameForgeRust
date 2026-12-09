@@ -218,18 +218,24 @@ mod tests {
 
     #[test]
     fn a11_off_is_empty() {
-        let mut m = MediaInfo::default();
-        m.video = Some(make_video(1920, 1080));
+        let m = MediaInfo {
+            video: Some(make_video(1920, 1080)),
+            ..Default::default()
+        };
         let g = build_filter_graph(&m, (1920, 1080), &Fit::Fit, false, None, false);
         assert_eq!(g, FilterGraph::None);
     }
 
     #[test]
     fn a11_order_fixed() {
-        let mut m = MediaInfo::default();
-        let mut v = make_video(1280, 720);
-        v.scan = Scan::InterlacedTff;
-        m.video = Some(v);
+        let v = VideoInfo {
+            scan: Scan::InterlacedTff,
+            ..make_video(1280, 720)
+        };
+        let m = MediaInfo {
+            video: Some(v),
+            ..Default::default()
+        };
 
         let enh = EnhanceSettings {
             preset: crate::types::EnhancePreset::Custom,

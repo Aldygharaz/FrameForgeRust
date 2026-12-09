@@ -5,7 +5,10 @@ import { useStore } from './store';
 import { api } from './lib/tauri';
 
 export default function App() {
-  const { setTools, appSettings, setAppSettings, showToast } = useStore();
+  const setTools = useStore((s) => s.setTools);
+  const theme = useStore((s) => s.appSettings?.theme ?? 'dark');
+  const setAppSettings = useStore((s) => s.setAppSettings);
+  const showToast = useStore((s) => s.showToast);
   const [ready, setReady] = useState(false);
   useTauriEvents();
 
@@ -44,8 +47,6 @@ export default function App() {
 
   // Apply theme to documentElement
   useEffect(() => {
-    const theme = appSettings?.theme ?? 'dark';
-
     const applyTheme = (isDark: boolean) => {
       document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light');
     };
@@ -59,7 +60,7 @@ export default function App() {
     } else {
       applyTheme(theme === 'dark');
     }
-  }, [appSettings?.theme]);
+  }, [theme]);
 
   if (!ready) {
     return <div style={{ minHeight: '100vh', background: '#0A0B0D' }} />;

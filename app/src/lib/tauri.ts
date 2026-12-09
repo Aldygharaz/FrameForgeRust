@@ -82,4 +82,5 @@ export const api = {
     invoke<string>('get_full_res_sample', { fileId, index }),
   cacheSize: () => invoke<number>('cache_size'),
   clearCache: () => invoke<number>('clear_cache'),
+  getCliPath: () => invoke<string>('get_cli_path'),
 };

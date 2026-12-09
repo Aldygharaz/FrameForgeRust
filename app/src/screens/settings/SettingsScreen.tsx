@@ -270,7 +270,13 @@ export const SettingsScreen: React.FC = () => {
         title: S.settings.general.cacheFolder,
       });
       if (selected && typeof selected === 'string') {
-        await commitPatch({ cache_dir: selected });
+        // Store inside a dedicated subfolder so Clear cache can never wipe user directories (E8)
+        const sep = selected.includes('\\') ? '\\' : '/';
+        const clean = selected.replace(/[\\/]+$/, '');
+        const leaf = clean.split(/[\\/]/).pop()?.toLowerCase();
+        const target =
+          leaf === 'frameforge cache' ? clean : `${clean}${sep}FrameForge Cache`;
+        await commitPatch({ cache_dir: target });
       }
     } catch (err) {
       console.error('Failed to pick cache dir:', err);

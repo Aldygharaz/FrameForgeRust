@@ -11,7 +11,7 @@ import { useShortcuts } from './useShortcuts';
 import { isFixturesMode } from '../lib/tauri';
 
 export const Shell: FC = () => {
-  const { screen } = useStore();
+  const screen = useStore((s) => s.screen);
   const { isDragging } = useDragDrop();
   useShortcuts();
 

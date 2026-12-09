@@ -2,6 +2,10 @@ use serde::Serialize;
 use std::path::PathBuf;
 use tauri::Emitter;
 
+// Global lock acquisition order: settings -> profiles -> compat_cache (G1).
+// Always clone and drop each guard before taking another lock whenever possible;
+// read `tools`, `files`, and `preview_hashes` before acquiring `settings` or `profiles`.
+
 use ff_core::{
     error::{AppError, ErrorCode},
     types::{
@@ -86,17 +90,17 @@ async fn build_settings_state(settings: &AppSettings, state: &AppState) -> Setti
         .map(|n| n.get() as u16)
         .unwrap_or(16);
 
-    let effective_cache_dir = if let Some(ref c) = settings.cache_dir {
+    let configured_cache_dir = if let Some(ref c) = settings.cache_dir {
         PathBuf::from(c)
     } else {
         state.paths.cache_dir.clone()
     };
 
-    let cache_bytes = ff_core::media_cache::compute_directory_size(&effective_cache_dir);
+    let cache_bytes = state.get_or_compute_cache_bytes().await;
     let output_path = PathBuf::from(&settings.output_dir);
     let output_free_bytes = get_free_disk_space(&output_path);
 
-    let restart_needed = state.initial_cache_dir != effective_cache_dir;
+    let restart_needed = state.initial_cache_dir != configured_cache_dir;
 
     let tools_lock = state.tools.read().await.clone();
     let override_lock = state.ffmpeg_dir_override.read().await.clone();
@@ -117,27 +121,85 @@ async fn build_settings_state(settings: &AppSettings, state: &AppState) -> Setti
     }
 }
 
+fn spawn_background_encoder_retest(app: tauri::AppHandle, state: AppState, status: ToolsStatus) {
+    use ff_core::types::{EncoderKind, SmokeTest};
+    use std::sync::atomic::Ordering;
+
+    if !status.ok {
+        return;
+    }
+    let has_untested_hw = status
+        .encoders
+        .iter()
+        .any(|e| e.kind != EncoderKind::Cpu && e.smoke_test == SmokeTest::NotRun);
+    if !has_untested_hw {
+        return;
+    }
+    let Some(ffmpeg_path) = status.ffmpeg_path() else {
+        return;
+    };
+    if state
+        .retest_running
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return;
+    }
+
+    let encoders = status.encoders.clone();
+    tauri::async_runtime::spawn(async move {
+        let tested = ff_core::retest_encoders(&ffmpeg_path, &encoders).await;
+        let updated_status = {
+            let mut lock = state.tools.write().await;
+            if let Some(t) = lock.as_mut() {
+                if t.ffmpeg_path().as_ref() == Some(&ffmpeg_path) {
+                    t.encoders = tested;
+                    Some(t.clone())
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        };
+        state.retest_running.store(false, Ordering::Release);
+        if let Some(updated) = updated_status {
+            state.jobs.set_tools(updated.clone());
+            let _ = app.emit("tools://changed", &updated);
+        }
+    });
+}
+
 #[tauri::command]
 pub async fn get_tools_status(
+    app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
     refresh: Option<bool>,
 ) -> Result<ToolsStatus, AppError> {
-    let mut lock = state.tools.write().await;
-    if lock.is_none() || refresh.unwrap_or(false) {
-        let override_dir = state.ffmpeg_dir_override.read().await;
-        let status = ff_core::tools::discover(override_dir.as_deref()).await;
-        tracing::info!(
-            ok = status.ok,
-            ffmpeg = ?status.ffmpeg.as_ref().map(|f| &f.path),
-            ffprobe = ?status.ffprobe.as_ref().map(|f| &f.path),
-            "tools discovered"
-        );
-        if let (Some(f), Some(p)) = (status.ffmpeg_path(), status.ffprobe_path()) {
-            state.jobs.set_tool_paths(f, p);
+    let mut should_retest = false;
+    let status = {
+        let mut lock = state.tools.write().await;
+        if lock.is_none() || refresh.unwrap_or(false) {
+            let override_dir = state.ffmpeg_dir_override.read().await;
+            let status = ff_core::tools::discover(override_dir.as_deref()).await;
+            tracing::info!(
+                ok = status.ok,
+                ffmpeg = ?status.ffmpeg.as_ref().map(|f| &f.path),
+                ffprobe = ?status.ffprobe.as_ref().map(|f| &f.path),
+                "tools discovered"
+            );
+            state.jobs.set_tools(status.clone());
+            should_retest = true;
+            *lock = Some(status);
         }
-        *lock = Some(status);
+        lock.as_ref().unwrap().clone()
+    };
+
+    if should_retest {
+        spawn_background_encoder_retest(app, (*state).clone(), status.clone());
     }
-    Ok(lock.as_ref().unwrap().clone())
+
+    Ok(status)
 }
 
 #[tauri::command]
@@ -168,9 +230,7 @@ pub async fn set_ffmpeg_dir(
     }
 
     let status = ff_core::tools::discover(Some(&path)).await;
-    if let (Some(f), Some(p)) = (status.ffmpeg_path(), status.ffprobe_path()) {
-        state.jobs.set_tool_paths(f, p);
-    }
+    state.jobs.set_tools(status.clone());
 
     {
         let mut lock = state.tools.write().await;
@@ -179,6 +239,7 @@ pub async fn set_ffmpeg_dir(
 
     app.emit("tools://changed", &status)
         .map_err(AppError::internal)?;
+    spawn_background_encoder_retest(app, (*state).clone(), status.clone());
 
     Ok(status)
 }
@@ -201,9 +262,7 @@ pub async fn reset_ffmpeg_dir(
     }
 
     let status = ff_core::tools::discover(None).await;
-    if let (Some(f), Some(p)) = (status.ffmpeg_path(), status.ffprobe_path()) {
-        state.jobs.set_tool_paths(f, p);
-    }
+    state.jobs.set_tools(status.clone());
 
     {
         let mut lock = state.tools.write().await;
@@ -212,6 +271,7 @@ pub async fn reset_ffmpeg_dir(
 
     app.emit("tools://changed", &status)
         .map_err(AppError::internal)?;
+    spawn_background_encoder_retest(app, (*state).clone(), status.clone());
 
     Ok(status)
 }
@@ -246,6 +306,7 @@ pub async fn remove_file(
     file_id: String,
 ) -> Result<(), AppError> {
     state.files.remove_file(&file_id).await;
+    state.preview_hashes.write().await.remove(&file_id);
     let mut cache = state.compat_cache.write().await;
     cache.retain(|(f_id, _), _| f_id != &file_id);
     Ok(())
@@ -413,16 +474,17 @@ pub async fn set_profile_flags(
     enabled: bool,
     pinned: bool,
 ) -> Result<ProfileSummary, AppError> {
-    let mut reg = state.profiles.write().await;
-    let summary = reg.set_profile_flags(&profile_id, enabled, pinned)?;
-
-    // Clear cache for this profile
-    let mut cache = state.compat_cache.write().await;
-    cache.retain(|(_, p_id), _| p_id != &profile_id);
-
-    // Update settings with new pinned/disabled lists and persist
-    let new_settings = {
+    // Follow strict lock order: settings -> profiles -> compat_cache (E13/E14)
+    let (summary, new_settings) = {
         let mut s_guard = state.settings.write().await;
+        let mut reg = state.profiles.write().await;
+        let summary = reg.set_profile_flags(&profile_id, enabled, pinned)?;
+
+        {
+            let mut cache = state.compat_cache.write().await;
+            cache.retain(|(_, p_id), _| p_id != &profile_id);
+        }
+
         if pinned {
             if !s_guard.pinned_profiles.contains(&profile_id) {
                 s_guard.pinned_profiles.push(profile_id.clone());
@@ -439,7 +501,7 @@ pub async fn set_profile_flags(
             s_guard.disabled_profiles.retain(|p| p != &profile_id);
         }
         let _ = ff_core::settings::save_settings(&state.paths.config_dir, &s_guard);
-        s_guard.clone()
+        (summary, s_guard.clone())
     };
 
     let new_state = build_settings_state(&new_settings, &state).await;
@@ -478,25 +540,8 @@ pub async fn build_plan(
         )
     })?;
 
-    let reg = state.profiles.read().await;
-    let profile = reg.get_profile(&settings.profile_id).ok_or_else(|| {
-        AppError::new(
-            ErrorCode::ProfileInvalid,
-            "Profile not found.",
-            Some(settings.profile_id.clone()),
-        )
-    })?;
-
     let prev_hash = state.preview_hashes.read().await.get(&file_id).cloned();
-    let reserved = std::collections::HashSet::new();
     let app_settings = state.settings.read().await.clone();
-    let plan_ctx = ff_core::plan::PlanCtx {
-        reserved_paths: &reserved,
-        preview_hash: prev_hash.as_deref(),
-        temp_jobs_dir: None,
-        app_settings: Some(&app_settings),
-    };
-
     let tools = {
         let lock = state.tools.read().await;
         lock.clone().unwrap_or_else(|| ff_core::types::ToolsStatus {
@@ -509,7 +554,28 @@ pub async fn build_plan(
         })
     };
 
-    let built = ff_core::build_plan(&file, profile, &settings, &tools, &plan_ctx)?;
+    let profile = {
+        let reg = state.profiles.read().await;
+        reg.get_profile(&settings.profile_id)
+            .cloned()
+            .ok_or_else(|| {
+                AppError::new(
+                    ErrorCode::ProfileInvalid,
+                    "Profile not found.",
+                    Some(settings.profile_id.clone()),
+                )
+            })?
+    };
+
+    let reserved = std::collections::HashSet::new();
+    let plan_ctx = ff_core::plan::PlanCtx {
+        reserved_paths: &reserved,
+        preview_hash: prev_hash.as_deref(),
+        temp_jobs_dir: None,
+        app_settings: Some(&app_settings),
+    };
+
+    let built = ff_core::build_plan(&file, &profile, &settings, &tools, &plan_ctx)?;
     Ok(built.summary)
 }
 
@@ -519,10 +585,10 @@ pub async fn enqueue_export(
     file_id: String,
     settings: ff_core::types::ExportSettings,
 ) -> Result<ff_core::types::Job, AppError> {
-    // Refuse if tools are not ok per Phase 6B Step 2
-    {
+    let tools = {
         let lock = state.tools.read().await;
-        let ok = lock.as_ref().map(|t| t.ok).unwrap_or(false);
+        let t = lock.clone();
+        let ok = t.as_ref().map(|t| t.ok).unwrap_or(false);
         if !ok {
             return Err(AppError::new(
                 ErrorCode::ToolsMissing,
@@ -530,7 +596,8 @@ pub async fn enqueue_export(
                 None,
             ));
         }
-    }
+        t
+    };
 
     let file = state.files.get_file(&file_id).await.ok_or_else(|| {
         AppError::new(
@@ -541,14 +608,15 @@ pub async fn enqueue_export(
     })?;
 
     let prev_hash = state.preview_hashes.read().await.get(&file_id).cloned();
-    let reg = state.profiles.read().await;
     let app_settings = state.settings.read().await.clone();
+    let reg = state.profiles.read().await;
     state
         .jobs
-        .enqueue_with_preview(
+        .enqueue_with_tools(
             &file,
             &reg,
             settings,
+            tools.as_ref(),
             prev_hash.as_deref(),
             Some(&app_settings),
         )
@@ -569,14 +637,7 @@ pub async fn build_batch_plan(
         }
     }
 
-    let reg = state.profiles.read().await;
-    let mut profiles = Vec::new();
-    for pid in profile_ids {
-        if let Some(p) = reg.get_profile(&pid) {
-            profiles.push(p.clone());
-        }
-    }
-
+    let app_settings = state.settings.read().await.clone();
     let tools = {
         let lock = state.tools.read().await;
         lock.clone().unwrap_or_else(|| ff_core::types::ToolsStatus {
@@ -589,8 +650,18 @@ pub async fn build_batch_plan(
         })
     };
 
+    let profiles = {
+        let reg = state.profiles.read().await;
+        let mut out = Vec::new();
+        for pid in profile_ids {
+            if let Some(p) = reg.get_profile(&pid) {
+                out.push(p.clone());
+            }
+        }
+        out
+    };
+
     let reserved = std::collections::HashSet::new();
-    let app_settings = state.settings.read().await.clone();
     let ctx = ff_core::plan::PlanCtx {
         reserved_paths: &reserved,
         preview_hash: None,
@@ -615,10 +686,10 @@ pub async fn enqueue_batch_export(
     profile_ids: Vec<String>,
     settings: ff_core::types::ExportSettings,
 ) -> Result<Vec<ff_core::types::Job>, AppError> {
-    // Refuse if tools are not ok per Phase 6B Step 2
-    {
+    let tools = {
         let lock = state.tools.read().await;
-        let ok = lock.as_ref().map(|t| t.ok).unwrap_or(false);
+        let t = lock.clone();
+        let ok = t.as_ref().map(|t| t.ok).unwrap_or(false);
         if !ok {
             return Err(AppError::new(
                 ErrorCode::ToolsMissing,
@@ -626,12 +697,13 @@ pub async fn enqueue_batch_export(
                 None,
             ));
         }
-    }
+        t
+    };
 
     let mut jobs = Vec::new();
+    let app_settings = state.settings.read().await.clone();
     let reg = state.profiles.read().await;
     let preview_hashes = state.preview_hashes.read().await;
-    let app_settings = state.settings.read().await.clone();
 
     for file_id in file_ids {
         let file = match state.files.get_file(&file_id).await {
@@ -645,7 +717,14 @@ pub async fn enqueue_batch_export(
             s.profile_id = profile_id.clone();
             if let Ok(j) = state
                 .jobs
-                .enqueue_with_preview(&file, &reg, s, prev_hash.as_deref(), Some(&app_settings))
+                .enqueue_with_tools(
+                    &file,
+                    &reg,
+                    s,
+                    tools.as_ref(),
+                    prev_hash.as_deref(),
+                    Some(&app_settings),
+                )
                 .await
             {
                 jobs.push(j);
@@ -688,12 +767,30 @@ pub async fn retry_job(
             AppError::new(
                 ErrorCode::Unreadable,
                 "Source file not found",
-                Some(old_job.file_id),
+                Some(old_job.file_id.clone()),
             )
         })?;
 
+    let tools = state.tools.read().await.clone();
+    let prev_hash = state
+        .preview_hashes
+        .read()
+        .await
+        .get(&old_job.file_id)
+        .cloned();
+    let app_settings = state.settings.read().await.clone();
     let reg = state.profiles.read().await;
-    state.jobs.enqueue(&file, &reg, old_job.settings).await
+    state
+        .jobs
+        .enqueue_with_tools(
+            &file,
+            &reg,
+            old_job.settings,
+            tools.as_ref(),
+            prev_hash.as_deref(),
+            Some(&app_settings),
+        )
+        .await
 }
 
 #[tauri::command]
@@ -744,31 +841,7 @@ pub async fn save_report(
                 cache.get(&(file_id.clone(), profile_id.clone())).cloned()
             };
 
-            let mut txt = format!(
-                "FRAMEFORGE INSPECTION & COMPATIBILITY REPORT\n\
-                 ==========================================\n\n\
-                 File: {}\n\
-                 Path: {}\n\
-                 Size: {} bytes\n\
-                 Destination: {}\n\n",
-                file.name, file.path, file.size_bytes, profile.name
-            );
-
-            if let Some(rep) = report {
-                txt.push_str(&format!("Readiness: {:?}\n\nCHECKS:\n", rep.readiness));
-                for c in &rep.checks {
-                    let comp = match (&c.actual, &c.expected) {
-                        (Some(a), Some(e)) => format!(" ({} -> {})", a, e),
-                        (Some(a), None) => format!(" ({})", a),
-                        _ => String::new(),
-                    };
-                    txt.push_str(&format!(
-                        "- [{:?}] {}{}: {}\n",
-                        c.status, c.label, comp, c.explanation
-                    ));
-                }
-            }
-            txt
+            ff_core::report::format_compat_report(&file, &profile.name, report.as_ref())
         }
         ReportTarget::Job { job_id } => {
             let guard = state.jobs.jobs.read().await;
@@ -776,48 +849,7 @@ pub async fn save_report(
                 .get(&job_id)
                 .ok_or_else(|| AppError::new(ErrorCode::Internal, "Job not found", Some(job_id)))?;
 
-            let mut txt = format!(
-                "FRAMEFORGE EXPORT REPORT\n\
-                 ========================\n\n\
-                 Job ID: {}\n\
-                 Source: {}\n\
-                 Output: {}\n\
-                 Destination: {}\n\
-                 State: {:?}\n\
-                 Created: {}\n",
-                job.id,
-                job.source_path,
-                job.plan.output_path,
-                job.profile_name,
-                job.state,
-                job.created_at
-            );
-
-            if let Some(r) = &job.report {
-                txt.push_str("\nCOMPARE:\n");
-                for row in &r.compare {
-                    txt.push_str(&format!(
-                        "- {}: {} -> {}\n",
-                        row.label, row.before, row.after
-                    ));
-                }
-                txt.push_str("\nVALIDATION CHECKS:\n");
-                for val in &r.validation {
-                    txt.push_str(&format!(
-                        "- [{:?}] {}: {}\n",
-                        val.result,
-                        val.label,
-                        val.detail.as_deref().unwrap_or("Pass")
-                    ));
-                }
-                if !r.notes.is_empty() {
-                    txt.push_str("\nNOTES:\n");
-                    for n in &r.notes {
-                        txt.push_str(&format!("- {}\n", n));
-                    }
-                }
-            }
-            txt
+            ff_core::report::format_job_report(job)
         }
     };
 
@@ -832,6 +864,7 @@ pub async fn reveal_in_folder(path: String) -> Result<(), AppError> {
 
 #[tauri::command]
 pub async fn retest_encoders(
+    app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
 ) -> Result<Vec<ff_core::types::EncoderInfo>, AppError> {
     let (ffmpeg_path, current_encoders) = {
@@ -850,19 +883,26 @@ pub async fn retest_encoders(
     };
 
     let tested = ff_core::retest_encoders(&ffmpeg_path, &current_encoders).await;
-    {
+    let updated_status = {
         let mut lock = state.tools.write().await;
         if let Some(t) = lock.as_mut() {
             t.encoders = tested.clone();
+            Some(t.clone())
+        } else {
+            None
         }
+    };
+    if let Some(updated) = updated_status {
+        state.jobs.set_tools(updated.clone());
+        let _ = app.emit("tools://changed", &updated);
     }
     Ok(tested)
 }
 
 #[tauri::command]
 pub async fn get_settings(state: tauri::State<'_, AppState>) -> Result<SettingsState, AppError> {
-    let guard = state.settings.read().await;
-    Ok(build_settings_state(&guard, &state).await)
+    let current = state.settings.read().await.clone();
+    Ok(build_settings_state(&current, &state).await)
 }
 
 #[tauri::command]
@@ -872,56 +912,60 @@ pub async fn update_settings(
     patch: SettingsPatch,
 ) -> Result<SettingsState, AppError> {
     let tools_lock = state.tools.read().await.clone();
-    let known_ids: Vec<String> = {
-        let prof_lock = state.profiles.read().await;
-        prof_lock
-            .list_summaries()
-            .iter()
-            .map(|p| p.id.clone())
-            .collect()
-    };
 
-    let current = state.settings.read().await.clone();
-    let mut updated = ff_core::settings::merge_patch(&current, &patch);
-    ff_core::settings::clamp_settings(&mut updated, Some(&state.paths.video_dir), Some(&known_ids));
-
-    // Validate per Phase 6B Step 3
-    ff_core::settings::validate_settings(&updated, tools_lock.as_ref())?;
-
-    // Apply concurrency to jobs manager
-    state
-        .jobs
-        .set_max_concurrent(updated.max_concurrent_jobs as usize);
-    state.jobs.set_app_settings(updated.clone());
-
-    // Cache limit eviction if changed
-    if updated.cache_limit_gb != current.cache_limit_gb {
-        let effective_cache_dir = if let Some(ref c) = updated.cache_dir {
-            PathBuf::from(c)
-        } else {
-            state.paths.cache_dir.clone()
-        };
-        let limit_bytes = (updated.cache_limit_gb as u64) * 1024 * 1024 * 1024;
-        let _ = ff_core::media_cache::evict(&effective_cache_dir, limit_bytes);
-    }
-
-    // Apply profile flags to registry
-    {
+    // Hold settings write lock for the entire read-merge-clamp-validate-save-write sequence (E13)
+    let (updated, cache_limit_changed, new_limit_bytes) = {
+        let mut s_guard = state.settings.write().await;
         let mut prof_guard = state.profiles.write().await;
         let summaries = prof_guard.list_summaries();
+        let known_ids: Vec<String> = summaries.iter().map(|p| p.id.clone()).collect();
+
+        let mut updated = ff_core::settings::merge_patch(&s_guard, &patch);
+        if let Some(Some(ref raw_cache)) = patch.cache_dir {
+            let norm = ff_core::settings::normalize_cache_dir(raw_cache);
+            updated.cache_dir = if norm.is_empty() { None } else { Some(norm) };
+        }
+        ff_core::settings::clamp_settings(
+            &mut updated,
+            Some(&state.paths.video_dir),
+            Some(&known_ids),
+        );
+
+        ff_core::settings::validate_settings(&updated, tools_lock.as_ref())?;
+
+        state
+            .jobs
+            .set_max_concurrent(updated.max_concurrent_jobs as usize);
+        state.jobs.set_app_settings(updated.clone());
+
         for p in &summaries {
             let is_pinned = updated.pinned_profiles.contains(&p.id);
             let is_enabled = !updated.disabled_profiles.contains(&p.id);
             let _ = prof_guard.set_profile_flags(&p.id, is_enabled, is_pinned);
         }
-    }
 
-    // Save atomically
-    ff_core::settings::save_settings(&state.paths.config_dir, &updated)?;
-
-    {
-        let mut s_guard = state.settings.write().await;
+        ff_core::settings::save_settings(&state.paths.config_dir, &updated)?;
+        let limit_changed = updated.cache_limit_gb != s_guard.cache_limit_gb;
+        let limit_bytes = (updated.cache_limit_gb as u64) * 1024 * 1024 * 1024;
         *s_guard = updated.clone();
+        (updated, limit_changed, limit_bytes)
+    };
+
+    if cache_limit_changed {
+        let evict_dir = state.effective_cache_dir();
+        if let Ok(sz) = tokio::task::spawn_blocking(move || {
+            let _ = ff_core::media_cache::evict(&evict_dir, new_limit_bytes);
+            ff_core::media_cache::compute_directory_size(&evict_dir)
+        })
+        .await
+        {
+            state
+                .cached_cache_bytes
+                .store(sz, std::sync::atomic::Ordering::Relaxed);
+            state
+                .cached_cache_ready
+                .store(true, std::sync::atomic::Ordering::Release);
+        }
     }
 
     let new_state = build_settings_state(&updated, &state).await;
@@ -937,35 +981,40 @@ pub async fn reset_settings(
 ) -> Result<SettingsState, AppError> {
     let current_override = state.ffmpeg_dir_override.read().await.clone();
     let default_output_dir = state.paths.video_dir.join("FrameForge");
-    let mut def = AppSettings {
-        output_dir: default_output_dir.to_string_lossy().to_string(),
-        ffmpeg_dir_override: current_override
-            .as_ref()
-            .map(|p| p.to_string_lossy().to_string()),
-        ..Default::default()
-    };
 
-    let known_ids: Vec<String> = {
-        let prof_lock = state.profiles.read().await;
-        prof_lock
-            .list_summaries()
-            .iter()
-            .map(|p| p.id.clone())
-            .collect()
-    };
-    ff_core::settings::clamp_settings(&mut def, Some(&state.paths.video_dir), Some(&known_ids));
-
-    state
-        .jobs
-        .set_max_concurrent(def.max_concurrent_jobs as usize);
-    state.jobs.set_app_settings(def.clone());
-
-    ff_core::settings::save_settings(&state.paths.config_dir, &def)?;
-    {
+    let (def, updated_summaries) = {
         let mut s_guard = state.settings.write().await;
-        *s_guard = def.clone();
-    }
+        let mut prof_guard = state.profiles.write().await;
+        let summaries = prof_guard.list_summaries();
+        let known_ids: Vec<String> = summaries.iter().map(|p| p.id.clone()).collect();
 
+        let mut def = AppSettings {
+            output_dir: default_output_dir.to_string_lossy().to_string(),
+            ffmpeg_dir_override: current_override
+                .as_ref()
+                .map(|p| p.to_string_lossy().to_string()),
+            ..Default::default()
+        };
+        ff_core::settings::clamp_settings(&mut def, Some(&state.paths.video_dir), Some(&known_ids));
+
+        // Reset pinned/hidden flags on live profile registry too (E12)
+        for p in &summaries {
+            let _ = prof_guard.set_profile_flags(&p.id, true, false);
+        }
+        let updated_summaries = prof_guard.list_summaries();
+        state.compat_cache.write().await.clear();
+
+        state
+            .jobs
+            .set_max_concurrent(def.max_concurrent_jobs as usize);
+        state.jobs.set_app_settings(def.clone());
+
+        ff_core::settings::save_settings(&state.paths.config_dir, &def)?;
+        *s_guard = def.clone();
+        (def, updated_summaries)
+    };
+
+    let _ = app.emit("profiles://changed", &updated_summaries);
     let new_state = build_settings_state(&def, &state).await;
     let _ = app.emit("settings://changed", &new_state);
 
@@ -983,18 +1032,34 @@ pub async fn relaunch(app: tauri::AppHandle) -> Result<(), AppError> {
 }
 
 #[tauri::command]
-pub async fn cache_size(state: tauri::State<'_, AppState>) -> Result<u64, AppError> {
-    let settings = state.settings.read().await;
-    let cache_dir = if let Some(ref c) = settings.cache_dir {
-        PathBuf::from(c)
+pub async fn get_cli_path() -> Result<String, AppError> {
+    let exe_name = if cfg!(windows) {
+        "frameforge-cli.exe"
     } else {
-        state.paths.cache_dir.clone()
+        "frameforge-cli"
     };
-    tokio::task::spawn_blocking(move || {
-        Ok(ff_core::media_cache::compute_directory_size(&cache_dir))
+    let cli_path = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join(exe_name)))
+        .unwrap_or_else(|| PathBuf::from(exe_name));
+    Ok(cli_path.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+pub async fn cache_size(state: tauri::State<'_, AppState>) -> Result<u64, AppError> {
+    let cache_dir = state.effective_cache_dir();
+    let sz = tokio::task::spawn_blocking(move || {
+        Ok::<u64, AppError>(ff_core::media_cache::compute_directory_size(&cache_dir))
     })
     .await
-    .map_err(|e| AppError::new(ErrorCode::Internal, e.to_string(), None))?
+    .map_err(|e| AppError::new(ErrorCode::Internal, e.to_string(), None))??;
+    state
+        .cached_cache_bytes
+        .store(sz, std::sync::atomic::Ordering::Relaxed);
+    state
+        .cached_cache_ready
+        .store(true, std::sync::atomic::Ordering::Release);
+    Ok(sz)
 }
 
 #[tauri::command]
@@ -1010,15 +1075,35 @@ pub async fn clear_cache(state: tauri::State<'_, AppState>) -> Result<u64, AppEr
     }
     drop(active_previews);
 
-    let settings = state.settings.read().await;
-    let cache_dir = if let Some(ref c) = settings.cache_dir {
-        PathBuf::from(c)
-    } else {
-        state.paths.cache_dir.clone()
-    };
-    tokio::task::spawn_blocking(move || ff_core::media_cache::clear_cache_dir(&cache_dir))
-        .await
-        .map_err(|e| AppError::new(ErrorCode::Internal, e.to_string(), None))?
+    // Refuse while any export job is actively writing to cache/jobs (E11)
+    let active_export = state.jobs.list_jobs().await.into_iter().any(|j| {
+        matches!(
+            j.state,
+            ff_core::types::JobState::Preparing
+                | ff_core::types::JobState::Encoding
+                | ff_core::types::JobState::Validating
+        )
+    });
+    if active_export {
+        return Err(AppError::new(
+            ErrorCode::Internal,
+            "Wait for running exports to finish before clearing the cache.",
+            None,
+        ));
+    }
+
+    let cache_dir = state.effective_cache_dir();
+    let freed =
+        tokio::task::spawn_blocking(move || ff_core::media_cache::clear_cache_dir(&cache_dir))
+            .await
+            .map_err(|e| AppError::new(ErrorCode::Internal, e.to_string(), None))??;
+    state
+        .cached_cache_bytes
+        .store(0, std::sync::atomic::Ordering::Relaxed);
+    state
+        .cached_cache_ready
+        .store(true, std::sync::atomic::Ordering::Release);
+    Ok(freed)
 }
 
 #[derive(Serialize, Clone)]
@@ -1070,13 +1155,12 @@ async fn probe_task(app: tauri::AppHandle, state: AppState, file_id: String, fil
     match probe_res {
         Ok(media) => {
             let duration = media.duration_s;
+            let cache_dir = state.effective_cache_dir();
             let (thumb, poster) = ff_core::media_cache::generate_thumb_and_poster(
-                &tools,
-                &file_path,
-                duration,
-                &state.paths.cache_dir,
+                &tools, &file_path, duration, &cache_dir,
             )
             .await;
+            state.spawn_refresh_cache_size();
 
             entry.media = Some(media.clone());
             entry.thumb_path = thumb;
@@ -1174,8 +1258,8 @@ pub async fn scan_task(app: tauri::AppHandle, state: AppState, file_id: String) 
     };
 
     let source_path = PathBuf::from(&file.path);
-    let cache_dir = state.paths.cache_dir.clone();
-    let source_hash = file.stem.clone();
+    let cache_dir = state.effective_cache_dir();
+    let source_hash = ff_core::media_cache::source_cache_hash(&source_path, media.size_bytes);
 
     // 1. Calculate sample points & extract sample frames
     let (timestamps, _, _) = ff_core::compute_sample_timestamps(media.duration_s);
@@ -1186,7 +1270,10 @@ pub async fn scan_task(app: tauri::AppHandle, state: AppState, file_id: String) 
         &source_hash,
         &timestamps,
     ) {
-        Ok(s) => s,
+        Ok(s) => {
+            state.spawn_refresh_cache_size();
+            s
+        }
         Err(e) => {
             tracing::warn!("Failed to extract sample frames: {e}");
             return;
@@ -1374,8 +1461,8 @@ pub async fn render_preview(
     }
 
     let source_path = PathBuf::from(&file.path);
-    let source_hash = file.stem.clone();
-    let cache_dir = state.paths.cache_dir.clone();
+    let source_hash = ff_core::media_cache::source_cache_hash(&source_path, media.size_bytes);
+    let cache_dir = state.effective_cache_dir();
     let findings = file
         .quality
         .as_ref()
@@ -1390,18 +1477,14 @@ pub async fn render_preview(
     let app_handle = app.clone();
     let f_id = file_id.clone();
     let preview_hashes = state.preview_hashes.clone();
+    let preview_cancellations = state.preview_cancellations.clone();
+    let state_for_cache = (*state).clone();
 
-    let (preview_frames, thread_limit, effective_cache_dir, cache_limit_bytes) = {
+    let (preview_frames, thread_limit, cache_limit_bytes) = {
         let s_guard = state.settings.read().await;
-        let c_dir = if let Some(ref c) = s_guard.cache_dir {
-            PathBuf::from(c)
-        } else {
-            state.paths.cache_dir.clone()
-        };
         (
             s_guard.preview_frames,
             s_guard.thread_limit,
-            c_dir,
             (s_guard.cache_limit_gb as u64) * 1024 * 1024 * 1024,
         )
     };
@@ -1411,6 +1494,7 @@ pub async fn render_preview(
         let f_id_prog = f_id.clone();
 
         let cancel_run = cancel.clone();
+        let render_dir = cache_dir.clone();
         let res = tokio::task::spawn_blocking(move || {
             ff_core::render_preview_sync(
                 &tool_paths,
@@ -1421,7 +1505,7 @@ pub async fn render_preview(
                 &settings,
                 &findings,
                 &samples,
-                &cache_dir,
+                &render_dir,
                 with_clip,
                 preview_frames,
                 thread_limit,
@@ -1440,7 +1524,12 @@ pub async fn render_preview(
         })
         .await;
 
-        let _ = ff_core::media_cache::evict(&effective_cache_dir, cache_limit_bytes);
+        let evict_dir = cache_dir.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            let _ = ff_core::media_cache::evict(&evict_dir, cache_limit_bytes);
+        })
+        .await;
+        state_for_cache.spawn_refresh_cache_size();
 
         match res {
             Ok(Ok(mut preview_result)) => {
@@ -1464,6 +1553,16 @@ pub async fn render_preview(
             }
             Err(join_err) => {
                 tracing::error!("Preview blocking task panicked: {join_err}");
+            }
+        }
+
+        // Remove cancellation entry only if this Arc is still the active entry for f_id (E5)
+        {
+            let mut map = preview_cancellations.write().await;
+            if let Some(existing) = map.get(&f_id) {
+                if std::sync::Arc::ptr_eq(existing, &cancel) {
+                    map.remove(&f_id);
+                }
             }
         }
     });
@@ -1516,8 +1615,13 @@ pub async fn get_full_res_sample(
     };
 
     let source_path = PathBuf::from(&file.path);
-    let cache_dir = state.paths.cache_dir.clone();
-    let source_hash = file.stem.clone();
+    let cache_dir = state.effective_cache_dir();
+    let size_bytes = file
+        .media
+        .as_ref()
+        .map(|m| m.size_bytes)
+        .unwrap_or(file.size_bytes);
+    let source_hash = ff_core::media_cache::source_cache_hash(&source_path, size_bytes);
 
     let full_path = ff_core::extract_full_res_sample(
         &tool_paths,
@@ -1529,4 +1633,48 @@ pub async fn get_full_res_sample(
     )?;
 
     Ok(full_path.to_string_lossy().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::time::Duration;
+    use tokio::sync::RwLock;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn g1_settings_and_plan_lock_order_never_deadlocks() {
+        let settings = Arc::new(RwLock::new(ff_core::types::AppSettings::default()));
+        let profiles = Arc::new(RwLock::new(ff_core::ProfileRegistry::new()));
+
+        let s1 = settings.clone();
+        let p1 = profiles.clone();
+        let writer = tokio::spawn(async move {
+            for i in 0..1000u16 {
+                let mut sg = s1.write().await;
+                let mut pg = p1.write().await;
+                sg.thread_limit = i % 8;
+                let _ = pg.set_profile_flags("youtube-standard", true, i % 2 == 0);
+            }
+        });
+
+        let s2 = settings.clone();
+        let p2 = profiles.clone();
+        let planner = tokio::spawn(async move {
+            for _ in 0..1000u16 {
+                // build_plan / build_batch_plan sequence: clone settings & drop BEFORE locking profiles
+                let _cloned_settings = { s2.read().await.clone() };
+                let _cloned_profile = { p2.read().await.get_profile("youtube-standard").cloned() };
+            }
+        });
+
+        let res = tokio::time::timeout(Duration::from_secs(5), async {
+            writer.await.expect("writer task");
+            planner.await.expect("planner task");
+        })
+        .await;
+        assert!(
+            res.is_ok(),
+            "settings + profiles lock sequences must finish without deadlock"
+        );
+    }
 }

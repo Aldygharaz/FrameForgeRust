@@ -98,9 +98,33 @@ pub fn spawn_child_sync(
     let mut child = cmd.spawn().map_err(AppError::from)?;
 
     if let Some(c) = cancel {
+        use std::io::Read;
+
+        let stdout_handle = child.stdout.take().map(|mut out| {
+            std::thread::spawn(move || {
+                let mut buf = Vec::new();
+                let _ = out.read_to_end(&mut buf);
+                buf
+            })
+        });
+        let stderr_handle = child.stderr.take().map(|mut err| {
+            std::thread::spawn(move || {
+                let mut buf = Vec::new();
+                let _ = err.read_to_end(&mut buf);
+                buf
+            })
+        });
+
         loop {
             if c.load(std::sync::atomic::Ordering::Relaxed) {
                 let _ = child.kill();
+                let _ = child.wait();
+                if let Some(h) = stdout_handle {
+                    let _ = h.join();
+                }
+                if let Some(h) = stderr_handle {
+                    let _ = h.join();
+                }
                 return Err(AppError {
                     code: ErrorCode::Cancelled,
                     message: "Command cancelled".into(),
@@ -109,16 +133,12 @@ pub fn spawn_child_sync(
             }
             match child.try_wait() {
                 Ok(Some(status)) => {
-                    let mut stdout_buf = Vec::new();
-                    let mut stderr_buf = Vec::new();
-                    if let Some(mut out) = child.stdout.take() {
-                        use std::io::Read;
-                        let _ = out.read_to_end(&mut stdout_buf);
-                    }
-                    if let Some(mut err) = child.stderr.take() {
-                        use std::io::Read;
-                        let _ = err.read_to_end(&mut stderr_buf);
-                    }
+                    let stdout_buf = stdout_handle
+                        .and_then(|h| h.join().ok())
+                        .unwrap_or_default();
+                    let stderr_buf = stderr_handle
+                        .and_then(|h| h.join().ok())
+                        .unwrap_or_default();
                     return Ok(Captured {
                         status: status.code().unwrap_or(-1),
                         stdout: String::from_utf8_lossy(&stdout_buf).into_owned(),
@@ -128,7 +148,17 @@ pub fn spawn_child_sync(
                 Ok(None) => {
                     std::thread::sleep(std::time::Duration::from_millis(50));
                 }
-                Err(e) => return Err(AppError::from(e)),
+                Err(e) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    if let Some(h) = stdout_handle {
+                        let _ = h.join();
+                    }
+                    if let Some(h) = stderr_handle {
+                        let _ = h.join();
+                    }
+                    return Err(AppError::from(e));
+                }
             }
         }
     } else {
@@ -171,10 +201,14 @@ pub fn map_error(stderr: &str) -> AppError {
             "This file isn't a video.",
             Some(stderr.to_string()),
         )
-    } else if lower.contains("moov atom not found") {
+    } else if lower.contains("moov atom not found")
+        || lower.contains("error reading header")
+        || lower.contains("end of file")
+        || lower.contains("invalid argument")
+    {
         AppError::new(
             ErrorCode::Unreadable,
-            "moov atom not found — file is incomplete or corrupt.",
+            "This file looks damaged or incomplete.",
             Some(stderr.to_string()),
         )
     } else if lower.contains("unknown encoder")
@@ -347,6 +381,20 @@ mod tests {
             "[mov,mp4,m4a,3gp,3g2,mj2 @ 000001] Invalid data found when processing input",
         );
         assert_eq!(err.code, ErrorCode::NotAVideo);
+    }
+
+    #[test]
+    fn test_map_error_damaged_file() {
+        for sample in [
+            "mov,mp4,m4a: error reading header",
+            "End of file",
+            "Invalid argument",
+            "moov atom not found",
+        ] {
+            let err = map_error(sample);
+            assert_eq!(err.code, ErrorCode::Unreadable);
+            assert_eq!(err.message, "This file looks damaged or incomplete.");
+        }
     }
 
     #[test]

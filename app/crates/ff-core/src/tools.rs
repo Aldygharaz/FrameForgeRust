@@ -247,19 +247,67 @@ pub fn find_tool(tool_name: &str, override_dir: Option<&Path>) -> Option<PathBuf
     )
 }
 
+/// CLI lookup order per Phase 6F §5:
+/// `--ffmpeg-dir` -> settings `ffmpeg_dir_override` -> next to exe -> dev sidecar -> PATH.
+pub fn find_tool_cli(
+    tool_name: &str,
+    explicit_dir: Option<&Path>,
+    settings_override_dir: Option<&Path>,
+) -> Option<PathBuf> {
+    let exe_name = if cfg!(windows) && !tool_name.ends_with(".exe") {
+        format!("{tool_name}.exe")
+    } else {
+        tool_name.to_string()
+    };
+
+    if let Some(dir) = explicit_dir {
+        let candidate = dir.join(&exe_name);
+        return candidate.is_file().then_some(candidate);
+    }
+
+    if let Some(dir) = settings_override_dir {
+        let candidate = dir.join(&exe_name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+
+    find_tool(tool_name, None)
+}
+
+pub async fn discover_cli(
+    explicit_dir: Option<&Path>,
+    settings_override_dir: Option<&Path>,
+) -> ToolsStatus {
+    let ffmpeg_path = find_tool_cli("ffmpeg", explicit_dir, settings_override_dir);
+    let ffprobe_path = find_tool_cli("ffprobe", explicit_dir, settings_override_dir);
+    discover_from_paths(ffmpeg_path, ffprobe_path).await
+}
+
 pub async fn discover(override_dir: Option<&Path>) -> ToolsStatus {
     let ffmpeg_path = find_tool("ffmpeg", override_dir);
     let ffprobe_path = find_tool("ffprobe", override_dir);
+    discover_from_paths(ffmpeg_path, ffprobe_path).await
+}
 
-    let ffmpeg_info = match ffmpeg_path.as_deref() {
-        Some(p) => inspect_tool(p).await.ok(),
-        None => None,
-    };
-
-    let ffprobe_info = match ffprobe_path.as_deref() {
-        Some(p) => inspect_tool(p).await.ok(),
-        None => None,
-    };
+async fn discover_from_paths(
+    ffmpeg_path: Option<PathBuf>,
+    ffprobe_path: Option<PathBuf>,
+) -> ToolsStatus {
+    let (ffmpeg_info, ffprobe_info) = tokio::join!(
+        async {
+            match ffmpeg_path.as_deref() {
+                Some(p) => inspect_tool(p).await.ok(),
+                None => None,
+            }
+        },
+        async {
+            match ffprobe_path.as_deref() {
+                Some(p) => inspect_tool(p).await.ok(),
+                None => None,
+            }
+        }
+    );
 
     let (ok, problem) = match (&ffmpeg_info, &ffprobe_info) {
         (Some(ffmpeg), Some(ffprobe)) => {
@@ -316,9 +364,7 @@ pub async fn discover(override_dir: Option<&Path>) -> ToolsStatus {
 
     let (filters, encoders) = if let Some(ref info) = ffmpeg_info {
         let p = Path::new(&info.path);
-        let f = list_filters(p).await;
-        let e = list_encoders(p).await;
-        (f, e)
+        tokio::join!(list_filters(p), list_encoders(p))
     } else {
         (Vec::new(), Vec::new())
     };

@@ -140,11 +140,25 @@ cargo fmt --all -- --check
 cargo clippy --workspace -- -D warnings
 npm run build
 
-# 7. Build standalone Windows NSIS installer
-npm run tauri build
+# 7. Build standalone Windows NSIS installer (with frameforge-cli.exe bundled)
+npm run build:app
 ```
 
 Generated NSIS installer output: `app/target/release/bundle/nsis/FrameForge_0.1.0_x64-setup.exe`.
+
+---
+
+## Command line (`frameforge-cli.exe`)
+
+The installer includes `frameforge-cli.exe` beside `FrameForge.exe` in your install folder (you can copy its exact path from the **About** screen inside the app). The CLI shares the exact same `ff-core` inspection, compatibility, enhancement, planning, and verification engine, as well as your saved app settings and imported profiles:
+
+```powershell
+frameforge-cli check "D:\Clips" -p all
+frameforge-cli check video.mp4 -p tiktok-vertical --scan --report report.txt
+frameforge-cli export "D:\Clips" -p tiktok-vertical --canvas 9x16 --resolution hd --cleanup low -o "D:\Upload"
+frameforge-cli export video.mp4 -p youtube-standard --quality size:50 --dry-run
+frameforge-cli check "D:\Clips" -p instagram-reels --json > result.jsonl
+```
 
 ---
 

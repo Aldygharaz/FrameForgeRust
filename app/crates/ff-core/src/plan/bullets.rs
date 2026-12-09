@@ -236,8 +236,10 @@ mod tests {
     #[test]
     fn a10_bullets_upscale() {
         let s = dummy_settings();
-        let mut m = MediaInfo::default();
-        m.video = Some(dummy_video(720, 1280));
+        let m = MediaInfo {
+            video: Some(dummy_video(720, 1280)),
+            ..Default::default()
+        };
         let up = crate::types::Upscale {
             from_short: 720,
             to_short: 1080,

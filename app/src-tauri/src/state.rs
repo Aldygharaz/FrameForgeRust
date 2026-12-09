@@ -1,7 +1,10 @@
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        Arc,
+    },
 };
 use tauri::Emitter;
 use tauri::Manager;
@@ -46,7 +49,12 @@ impl AppPaths {
 }
 
 pub fn init_logging(log_dir: &Path) -> tracing_appender::non_blocking::WorkerGuard {
-    let file_appender = tracing_appender::rolling::daily(log_dir, "frameforge.log");
+    let file_appender = tracing_appender::rolling::RollingFileAppender::builder()
+        .rotation(tracing_appender::rolling::Rotation::DAILY)
+        .filename_prefix("frameforge.log")
+        .max_log_files(7)
+        .build(log_dir)
+        .unwrap_or_else(|_| tracing_appender::rolling::daily(log_dir, "frameforge.log"));
     let (non_blocking, guard) = tracing_appender::non_blocking(file_appender);
 
     let env_filter = tracing_subscriber::EnvFilter::try_from_default_env()
@@ -74,11 +82,51 @@ pub struct AppState {
     pub scan_semaphore: Arc<tokio::sync::Semaphore>,
     pub preview_cancellations: Arc<RwLock<HashMap<String, Arc<std::sync::atomic::AtomicBool>>>>,
     pub preview_hashes: Arc<RwLock<HashMap<String, String>>>,
-    pub corrupt_recovered: Arc<std::sync::atomic::AtomicBool>,
+    pub corrupt_recovered: Arc<AtomicBool>,
     pub initial_cache_dir: PathBuf,
+    pub cached_cache_bytes: Arc<AtomicU64>,
+    pub cached_cache_ready: Arc<AtomicBool>,
+    pub retest_running: Arc<AtomicBool>,
 }
 
 impl AppState {
+    pub fn effective_cache_dir(&self) -> PathBuf {
+        self.initial_cache_dir.clone()
+    }
+
+    pub fn spawn_refresh_cache_size(&self) {
+        let dir = self.effective_cache_dir();
+        let bytes = self.cached_cache_bytes.clone();
+        let ready = self.cached_cache_ready.clone();
+        tauri::async_runtime::spawn(async move {
+            if let Ok(sz) = tokio::task::spawn_blocking(move || {
+                ff_core::media_cache::compute_directory_size(&dir)
+            })
+            .await
+            {
+                bytes.store(sz, Ordering::Relaxed);
+                ready.store(true, Ordering::Release);
+            }
+        });
+    }
+
+    pub async fn get_or_compute_cache_bytes(&self) -> u64 {
+        if self.cached_cache_ready.load(Ordering::Acquire) {
+            return self.cached_cache_bytes.load(Ordering::Relaxed);
+        }
+        let dir = self.effective_cache_dir();
+        if let Ok(sz) =
+            tokio::task::spawn_blocking(move || ff_core::media_cache::compute_directory_size(&dir))
+                .await
+        {
+            self.cached_cache_bytes.store(sz, Ordering::Relaxed);
+            self.cached_cache_ready.store(true, Ordering::Release);
+            sz
+        } else {
+            0
+        }
+    }
+
     pub fn new<R: tauri::Runtime>(app: tauri::AppHandle<R>, paths: AppPaths) -> Self {
         let (mut loaded_settings, corrupt_recovered) =
             ff_core::settings::load_settings(&paths.config_dir, Some(&paths.video_dir))
@@ -110,9 +158,26 @@ impl AppState {
             }
         }
 
-        // Evict cache at startup per ALGORITHMS A18
+        // Evict cache in background after window creation (E14.4) and cache directory size
         let limit_bytes = (loaded_settings.cache_limit_gb as u64) * 1024 * 1024 * 1024;
-        let _ = ff_core::media_cache::evict(&effective_cache_dir, limit_bytes);
+        let cached_cache_bytes = Arc::new(AtomicU64::new(0));
+        let cached_cache_ready = Arc::new(AtomicBool::new(false));
+        {
+            let evict_dir = effective_cache_dir.clone();
+            let bytes_ref = cached_cache_bytes.clone();
+            let ready_ref = cached_cache_ready.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Ok(sz) = tokio::task::spawn_blocking(move || {
+                    let _ = ff_core::media_cache::evict(&evict_dir, limit_bytes);
+                    ff_core::media_cache::compute_directory_size(&evict_dir)
+                })
+                .await
+                {
+                    bytes_ref.store(sz, Ordering::Relaxed);
+                    ready_ref.store(true, Ordering::Release);
+                }
+            });
+        }
 
         // Initial tool paths from sidecar/override/PATH
         let initial_ffmpeg =
@@ -172,8 +237,43 @@ impl AppState {
             scan_semaphore: Arc::new(tokio::sync::Semaphore::new(2)),
             preview_cancellations: Arc::new(RwLock::new(HashMap::new())),
             preview_hashes: Arc::new(RwLock::new(HashMap::new())),
-            corrupt_recovered: Arc::new(std::sync::atomic::AtomicBool::new(corrupt_recovered)),
+            corrupt_recovered: Arc::new(AtomicBool::new(corrupt_recovered)),
             initial_cache_dir: effective_cache_dir,
+            cached_cache_bytes,
+            cached_cache_ready,
+            retest_running: Arc::new(AtomicBool::new(false)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn ff_core_app_dirs_matches_bundle_identifier() {
+        let core = ff_core::paths::app_dirs();
+        assert!(core.config_dir.ends_with("com.frameforge.desktop"));
+        assert!(core.cache_dir.ends_with("com.frameforge.desktop"));
+        assert_eq!(core.default_output_dir, core.video_dir.join("FrameForge"));
+        #[cfg(windows)]
+        {
+            if let Ok(appdata) = std::env::var("APPDATA") {
+                assert_eq!(
+                    core.config_dir,
+                    std::path::Path::new(&appdata).join("com.frameforge.desktop")
+                );
+            }
+            if let Ok(local) = std::env::var("LOCALAPPDATA") {
+                assert_eq!(
+                    core.cache_dir,
+                    std::path::Path::new(&local).join("com.frameforge.desktop")
+                );
+                assert_eq!(
+                    core.log_dir,
+                    std::path::Path::new(&local)
+                        .join("com.frameforge.desktop")
+                        .join("logs")
+                );
+            }
         }
     }
 }

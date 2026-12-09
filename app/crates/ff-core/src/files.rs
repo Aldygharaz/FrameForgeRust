@@ -194,6 +194,102 @@ impl FileRegistry {
     }
 }
 
+/// Expands CLI file/folder inputs into concrete file paths, sorted by filename.
+/// Explicitly passed files are included even if their extension is unknown so probing
+/// reports a clear NotAVideo error. Folders only collect `SUPPORTED_EXTENSIONS`.
+pub fn expand_video_inputs(
+    inputs: &[std::path::PathBuf],
+    recursive: bool,
+) -> Result<Vec<std::path::PathBuf>, AppError> {
+    let mut out = Vec::new();
+    for input in inputs {
+        if !input.exists() {
+            return Err(AppError::new(
+                ErrorCode::Unreadable,
+                format!("Input path not found: {}", input.display()),
+                None,
+            ));
+        }
+        if input.is_file() {
+            out.push(input.clone());
+        } else if input.is_dir() {
+            let mut found = Vec::new();
+            collect_dir_videos(input, recursive, &mut found)?;
+            found.sort_by(|a, b| {
+                let na = a
+                    .file_name()
+                    .map(|s| s.to_string_lossy().to_lowercase())
+                    .unwrap_or_default();
+                let nb = b
+                    .file_name()
+                    .map(|s| s.to_string_lossy().to_lowercase())
+                    .unwrap_or_default();
+                na.cmp(&nb).then_with(|| a.cmp(b))
+            });
+            out.extend(found);
+        }
+    }
+    Ok(out)
+}
+
+fn collect_dir_videos(
+    dir: &Path,
+    recursive: bool,
+    out: &mut Vec<std::path::PathBuf>,
+) -> Result<(), AppError> {
+    let entries = std::fs::read_dir(dir).map_err(|e| {
+        AppError::new(
+            ErrorCode::Unreadable,
+            format!("Cannot read directory {}: {e}", dir.display()),
+            None,
+        )
+    })?;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            if recursive {
+                collect_dir_videos(&p, true, out)?;
+            }
+        } else if p.is_file() {
+            let ext = p
+                .extension()
+                .and_then(|s| s.to_str())
+                .map(|s| s.to_lowercase())
+                .unwrap_or_default();
+            if SUPPORTED_EXTENSIONS.contains(&ext.as_str()) {
+                out.push(p);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Builds a ready `FileEntry` from a disk path and probed `MediaInfo`.
+pub fn make_file_entry(path: &Path, media: crate::types::MediaInfo) -> FileEntry {
+    let canon = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let name = canon
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| canon.to_string_lossy().to_string());
+    let stem = canon
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| name.clone());
+    FileEntry {
+        id: Uuid::new_v4().to_string(),
+        path: canon.to_string_lossy().to_string(),
+        name,
+        stem,
+        size_bytes: media.size_bytes,
+        state: FileState::Ready,
+        thumb_path: None,
+        poster_path: None,
+        media: Some(media),
+        quality: None,
+        error: None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -205,10 +301,16 @@ mod tests {
         std::fs::write(&temp, b"test").unwrap();
         let path_str = temp.to_string_lossy().to_string();
 
-        let res1 = reg.add_paths(&[path_str.clone()]).await.unwrap();
+        let res1 = reg
+            .add_paths(std::slice::from_ref(&path_str))
+            .await
+            .unwrap();
         assert_eq!(res1.len(), 1);
 
-        let res2 = reg.add_paths(&[path_str.clone()]).await.unwrap();
+        let res2 = reg
+            .add_paths(std::slice::from_ref(&path_str))
+            .await
+            .unwrap();
         assert_eq!(res2.len(), 1);
 
         let all = reg.list_files().await;
@@ -224,7 +326,10 @@ mod tests {
         std::fs::write(&temp, b"test text").unwrap();
         let path_str = temp.to_string_lossy().to_string();
 
-        let res = reg.add_paths(&[path_str.clone()]).await.unwrap();
+        let res = reg
+            .add_paths(std::slice::from_ref(&path_str))
+            .await
+            .unwrap();
         assert_eq!(res.len(), 1);
         assert_eq!(res[0].state, FileState::Error);
         assert_eq!(res[0].error.as_ref().unwrap().code, ErrorCode::NotAVideo);

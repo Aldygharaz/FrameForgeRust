@@ -218,37 +218,39 @@ mod tests {
     fn a10_copy_decision_remux_when_matching() {
         let reg = ProfileRegistry::new();
         let yt = reg.get_profile("youtube-standard").unwrap();
-        let mut media = MediaInfo::default();
-        media.container = Some("mp4".into());
-        media.faststart = Some(true);
-        media.video = Some(VideoInfo {
-            codec: "h264".into(),
-            codec_label: "H.264".into(),
-            profile: Some("High".into()),
-            level: None,
-            width: 1920,
-            height: 1080,
-            display_width: 1920,
-            display_height: 1080,
-            orientation: crate::types::Orientation::Horizontal,
-            sar: None,
-            dar_label: None,
-            pix_fmt: Some("yuv420p".into()),
-            bit_depth: Some(8),
-            bit_depth_inferred: false,
-            fps_nominal: None,
-            fps_avg: None,
-            is_vfr: Some(false),
-            bitrate: None,
-            bitrate_estimated: false,
-            scan: Scan::Progressive,
-            color_range: None,
-            color_primaries: None,
-            color_transfer: None,
-            color_space: None,
-            dynamic_range: DynamicRange::Sdr,
-            rotation: 0,
-        });
+        let media = MediaInfo {
+            container: Some("mp4".into()),
+            faststart: Some(true),
+            video: Some(VideoInfo {
+                codec: "h264".into(),
+                codec_label: "H.264".into(),
+                profile: Some("High".into()),
+                level: None,
+                width: 1920,
+                height: 1080,
+                display_width: 1920,
+                display_height: 1080,
+                orientation: crate::types::Orientation::Horizontal,
+                sar: None,
+                dar_label: None,
+                pix_fmt: Some("yuv420p".into()),
+                bit_depth: Some(8),
+                bit_depth_inferred: false,
+                fps_nominal: None,
+                fps_avg: None,
+                is_vfr: Some(false),
+                bitrate: None,
+                bitrate_estimated: false,
+                scan: Scan::Progressive,
+                color_range: None,
+                color_primaries: None,
+                color_transfer: None,
+                color_space: None,
+                dynamic_range: DynamicRange::Sdr,
+                rotation: 0,
+            }),
+            ..Default::default()
+        };
 
         let s = dummy_settings();
         let d = decide_stream_actions(&media, yt, &s, (1920, 1080));
@@ -261,35 +263,37 @@ mod tests {
     fn a10_copy_decision_reencode_when_sar_anamorphic() {
         let reg = ProfileRegistry::new();
         let yt = reg.get_profile("youtube-standard").unwrap();
-        let mut media = MediaInfo::default();
-        media.video = Some(VideoInfo {
-            codec: "h264".into(),
-            codec_label: "H.264".into(),
-            profile: Some("High".into()),
-            level: None,
-            width: 720,
-            height: 480,
-            display_width: 854,
-            display_height: 480,
-            orientation: crate::types::Orientation::Horizontal,
-            sar: Some(crate::types::Rational { num: 32, den: 27 }),
-            dar_label: None,
-            pix_fmt: Some("yuv420p".into()),
-            bit_depth: Some(8),
-            bit_depth_inferred: false,
-            fps_nominal: None,
-            fps_avg: None,
-            is_vfr: Some(false),
-            bitrate: None,
-            bitrate_estimated: false,
-            scan: Scan::Progressive,
-            color_range: None,
-            color_primaries: None,
-            color_transfer: None,
-            color_space: None,
-            dynamic_range: DynamicRange::Sdr,
-            rotation: 0,
-        });
+        let media = MediaInfo {
+            video: Some(VideoInfo {
+                codec: "h264".into(),
+                codec_label: "H.264".into(),
+                profile: Some("High".into()),
+                level: None,
+                width: 720,
+                height: 480,
+                display_width: 854,
+                display_height: 480,
+                orientation: crate::types::Orientation::Horizontal,
+                sar: Some(crate::types::Rational { num: 32, den: 27 }),
+                dar_label: None,
+                pix_fmt: Some("yuv420p".into()),
+                bit_depth: Some(8),
+                bit_depth_inferred: false,
+                fps_nominal: None,
+                fps_avg: None,
+                is_vfr: Some(false),
+                bitrate: None,
+                bitrate_estimated: false,
+                scan: Scan::Progressive,
+                color_range: None,
+                color_primaries: None,
+                color_transfer: None,
+                color_space: None,
+                dynamic_range: DynamicRange::Sdr,
+                rotation: 0,
+            }),
+            ..Default::default()
+        };
 
         let s = dummy_settings();
         let d = decide_stream_actions(&media, yt, &s, (854, 480));
