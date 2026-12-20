@@ -29,6 +29,7 @@ pub use preview::render_preview_sync;
 pub use profiles::ProfileRegistry;
 pub use quality::{
     compute_sample_timestamps, extract_full_res_sample, extract_sample_frames, run_quality_scan,
+    run_quality_scan_with_threads,
 };
 pub use settings::{error_headline, load_settings, save_settings};
 pub use types::*;

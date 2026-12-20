@@ -34,6 +34,13 @@ export const CanvasSection: FC = () => {
   const files = useStore((s) => s.files);
   const selectedFileId = useStore((s) => s.selectedFileId);
 
+  // Custom dimensions state (must run before any early return)
+  const customW = exportSettings.canvas.type === 'custom' ? exportSettings.canvas.width : 1080;
+  const customH = exportSettings.canvas.type === 'custom' ? exportSettings.canvas.height : 1920;
+  const [customInputW, setCustomInputW] = useState(String(customW));
+  const [customInputH, setCustomInputH] = useState(String(customH));
+  const [customError, setCustomError] = useState<string | null>(null);
+
   if (exportSettings.action === 'check') {
     return null;
   }
@@ -52,13 +59,6 @@ export const CanvasSection: FC = () => {
   const handleResolutionChange = (resolution: ResolutionChoice) => {
     setExportSettings({ resolution });
   };
-
-  // Custom dimensions state
-  const customW = exportSettings.canvas.type === 'custom' ? exportSettings.canvas.width : 1080;
-  const customH = exportSettings.canvas.type === 'custom' ? exportSettings.canvas.height : 1920;
-  const [customInputW, setCustomInputW] = useState(String(customW));
-  const [customInputH, setCustomInputH] = useState(String(customH));
-  const [customError, setCustomError] = useState<string | null>(null);
 
   const handleCanvasSelect = (type: Canvas['type']) => {
     if (type === 'keep') {

@@ -41,6 +41,7 @@ export const Viewer: FC<ViewerProps> = ({ file, zoomMode, onToggleZoom }) => {
 
   const samples = file.quality?.samples ?? [];
   const activeSample = samples[sampleIndex] ?? samples[0];
+  const activeSampleIndex = activeSample?.index ?? null;
 
   const currentPreview = previews[file.id];
   const hasMatchingPreview =
@@ -52,9 +53,9 @@ export const Viewer: FC<ViewerProps> = ({ file, zoomMode, onToggleZoom }) => {
 
   // On-demand full resolution frame loading for 100% zoom
   useEffect(() => {
-    if (zoomMode === '100' && activeSample) {
+    if (zoomMode === '100' && activeSampleIndex !== null) {
       api
-        .getFullResSample(file.id, activeSample.index)
+        .getFullResSample(file.id, activeSampleIndex)
         .then((path) => {
           setActiveFullResFrame(path);
         })
@@ -64,7 +65,7 @@ export const Viewer: FC<ViewerProps> = ({ file, zoomMode, onToggleZoom }) => {
     } else {
       setActiveFullResFrame(null);
     }
-  }, [file.id, zoomMode, activeSample?.index, setActiveFullResFrame]);
+  }, [file.id, zoomMode, activeSampleIndex, setActiveFullResFrame]);
 
   // Reset pan when zoom mode changes or sample changes
   useEffect(() => {

@@ -55,40 +55,56 @@ pub fn extract_sample_frames(
     })?;
 
     let mut points = Vec::with_capacity(timestamps.len());
+    let mut pending = Vec::new();
 
     for (i, &t) in timestamps.iter().enumerate() {
         let out_path = samples_dir.join(format!("{i}.png"));
         let out_str = out_path.to_string_lossy().to_string();
-
         if !out_path.exists() {
-            // ffmpeg -hide_banner -nostdin -v error -ss {t} -i {source} -frames:v 1 -vf "scale='min(1920,iw)':-2" -y {out}
-            let args = [
-                "-hide_banner",
-                "-nostdin",
-                "-v",
-                "error",
-                "-ss",
-                &format!("{:.3}", t),
-                "-i",
-                &source_path.to_string_lossy(),
-                "-frames:v",
-                "1",
-                "-vf",
-                "scale='min(1920,iw)':-2",
-                "-y",
-                &out_str,
-            ];
-
-            let res = spawn_child_sync(&tools.ffmpeg, &args, None);
-            if let Err(e) = res {
-                tracing::warn!("Failed to extract sample frame {i} at {t:.2}s: {e}");
-            }
+            pending.push((i, t, out_str.clone()));
         }
-
         points.push(SamplePoint {
             index: i as u32,
             time_s: (t * 1000.0).round() / 1000.0,
             frame_path: out_str,
+        });
+    }
+
+    if !pending.is_empty() {
+        let pool_size = crate::quality::scan::compute_scan_pool_size(None).min(pending.len());
+        let next_idx = std::sync::atomic::AtomicUsize::new(0);
+        let src_str = source_path.to_string_lossy().to_string();
+
+        std::thread::scope(|s| {
+            for _ in 0..pool_size {
+                s.spawn(|| {
+                    while let Some((i, t, out_str)) = {
+                        let k = next_idx.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        pending.get(k)
+                    } {
+                        let t_arg = format!("{:.3}", t);
+                        let args = [
+                            "-hide_banner",
+                            "-nostdin",
+                            "-v",
+                            "error",
+                            "-ss",
+                            &t_arg,
+                            "-i",
+                            &src_str,
+                            "-frames:v",
+                            "1",
+                            "-vf",
+                            "scale='min(1920,iw)':-2",
+                            "-y",
+                            out_str.as_str(),
+                        ];
+                        if let Err(e) = spawn_child_sync(&tools.ffmpeg, &args, None) {
+                            tracing::warn!("Failed to extract sample frame {i} at {t:.2}s: {e}");
+                        }
+                    }
+                });
+            }
         });
     }
 

@@ -699,59 +699,70 @@ export const SettingsScreen: React.FC = () => {
                   })()}
 
                   {/* Hardware Encoders */}
-                  {tools?.encoders?.map((enc) => {
-                    const status = getSmokeStatus(enc.smoke_test);
-                    const sel = isEncoderSelected(currentSettings.encoder, 'named', enc.name);
-                    return (
-                      <button
-                        key={enc.name}
-                        type="button"
-                        role="radio"
-                        aria-checked={sel}
-                        aria-disabled={!status.canSelect}
-                        disabled={!status.canSelect}
-                        onClick={() => {
-                          if (status.canSelect) {
-                            commitPatch({ encoder: { mode: 'named', name: enc.name } });
-                          }
-                        }}
-                        className={`flex items-center gap-3 px-3 py-2.5 rounded-[10px] border text-left transition-colors ${
-                          sel
-                            ? 'border-line-strong bg-selected cursor-pointer'
-                            : !status.canSelect
-                            ? 'border-transparent bg-transparent text-text-faint cursor-not-allowed'
-                            : 'border-transparent bg-transparent hover:bg-raised cursor-pointer'
-                        }`}
-                      >
-                        <span
-                          className={`w-3.5 h-3.5 rounded-full border-[1.5px] flex items-center justify-center shrink-0 ${
-                            sel ? 'border-ivory' : 'border-glyph-off'
+                  {(() => {
+                    const hwEncoders =
+                      tools?.encoders?.filter((enc) => enc.kind !== 'cpu') ?? [];
+                    if (hwEncoders.length === 0) {
+                      return (
+                        <p className="text-small text-text-muted px-3 py-2 m-0">
+                          No hardware encoder found on this PC.
+                        </p>
+                      );
+                    }
+                    return hwEncoders.map((enc) => {
+                      const status = getSmokeStatus(enc.smoke_test);
+                      const sel = isEncoderSelected(currentSettings.encoder, 'named', enc.name);
+                      return (
+                        <button
+                          key={enc.name}
+                          type="button"
+                          role="radio"
+                          aria-checked={sel}
+                          aria-disabled={!status.canSelect}
+                          disabled={!status.canSelect}
+                          onClick={() => {
+                            if (status.canSelect) {
+                              commitPatch({ encoder: { mode: 'named', name: enc.name } });
+                            }
+                          }}
+                          className={`flex items-center gap-3 px-3 py-2.5 rounded-[10px] border text-left transition-colors ${
+                            sel
+                              ? 'border-line-strong bg-selected cursor-pointer'
+                              : !status.canSelect
+                              ? 'border-transparent bg-transparent text-text-faint cursor-not-allowed'
+                              : 'border-transparent bg-transparent hover:bg-raised cursor-pointer'
                           }`}
                         >
-                          {sel && <span className="w-1.5 h-1.5 rounded-full bg-ivory" />}
-                        </span>
-                        <div className="flex flex-col gap-0.5 flex-1">
                           <span
-                            className={`text-body font-medium font-mono ${
-                              status.canSelect ? 'text-text' : 'text-text-faint'
+                            className={`w-3.5 h-3.5 rounded-full border-[1.5px] flex items-center justify-center shrink-0 ${
+                              sel ? 'border-ivory' : 'border-glyph-off'
                             }`}
                           >
-                            {enc.name} ({enc.codec})
+                            {sel && <span className="w-1.5 h-1.5 rounded-full bg-ivory" />}
                           </span>
-                          <span
-                            className={`text-small ${
-                              status.canSelect ? 'text-text-muted' : 'text-text-faint'
-                            }`}
-                          >
-                            Hardware accelerated ({enc.kind})
+                          <div className="flex flex-col gap-0.5 flex-1">
+                            <span
+                              className={`text-body font-medium font-mono ${
+                                status.canSelect ? 'text-text' : 'text-text-faint'
+                              }`}
+                            >
+                              {enc.name} ({enc.codec})
+                            </span>
+                            <span
+                              className={`text-small ${
+                                status.canSelect ? 'text-text-muted' : 'text-text-faint'
+                              }`}
+                            >
+                              Hardware accelerated ({enc.kind})
+                            </span>
+                          </div>
+                          <span className={`text-small whitespace-nowrap ${status.color}`}>
+                            {status.label}
                           </span>
-                        </div>
-                        <span className={`text-small whitespace-nowrap ${status.color}`}>
-                          {status.label}
-                        </span>
-                      </button>
-                    );
-                  })}
+                        </button>
+                      );
+                    });
+                  })()}
                 </div>
               </div>
 
@@ -1063,7 +1074,11 @@ export const SettingsScreen: React.FC = () => {
                     {S.settings.tools.hardwareEncoders}
                   </span>
                   <span className="text-small text-text-muted">
-                    {S.settings.tools.hwLastTested}
+                    {tools?.encoders?.some(
+                      (enc) => enc.kind !== 'cpu' && enc.smoke_test !== 'not_run'
+                    )
+                      ? S.settings.tools.hwLastTested
+                      : 'Not tested yet.'}
                   </span>
                 </div>
                 <button

@@ -1,6 +1,13 @@
 {
   "bundle": {
     "resources": {
+      "binaries/avcodec-63.dll": "avcodec-63.dll",
+      "binaries/avdevice-63.dll": "avdevice-63.dll",
+      "binaries/avfilter-12.dll": "avfilter-12.dll",
+      "binaries/avformat-63.dll": "avformat-63.dll",
+      "binaries/avutil-61.dll": "avutil-61.dll",
+      "binaries/swresample-7.dll": "swresample-7.dll",
+      "binaries/swscale-10.dll": "swscale-10.dll",
       "../target/release/frameforge-cli.exe": "frameforge-cli.exe"
     }
   }

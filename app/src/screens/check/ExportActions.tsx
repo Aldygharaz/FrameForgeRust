@@ -33,7 +33,7 @@ export const ExportActions: FC = () => {
   const hasMatchingPreview =
     currentPreview && planSummary && currentPreview.settings_hash === planSummary.settings_hash;
 
-  const needsPreviewFirst = isEnhanceAction && (!hasMatchingPreview || planSummary?.needs_preview);
+  const needsPreviewFirst = isEnhanceAction && !hasMatchingPreview;
 
   const handlePreview = async () => {
     if (!selectedFile || isRenderingPreview) return;
@@ -143,7 +143,7 @@ export const ExportActions: FC = () => {
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-        if (!isCheckAction && selectedFile && !isExporting) {
+        if (!isCheckAction && selectedFile && !isExporting && !needsPreviewFirst) {
           e.preventDefault();
           handleExport();
         }
@@ -151,7 +151,7 @@ export const ExportActions: FC = () => {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleExport, isCheckAction, selectedFile, isExporting]);
+  }, [handleExport, isCheckAction, selectedFile, isExporting, needsPreviewFirst]);
 
   if (isCheckAction) {
     return (

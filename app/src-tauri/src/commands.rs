@@ -2,9 +2,9 @@ use serde::Serialize;
 use std::path::PathBuf;
 use tauri::Emitter;
 
-// Global lock acquisition order: settings -> profiles -> compat_cache (G1).
-// Always clone and drop each guard before taking another lock whenever possible;
-// read `tools`, `files`, and `preview_hashes` before acquiring `settings` or `profiles`.
+// Global lock acquisition order: settings -> tools -> profiles -> compat_cache;
+// never take an earlier lock while holding a later one (G1 / H9.3).
+// Always clone and drop each guard before taking another lock whenever possible.
 
 use ff_core::{
     error::{AppError, ErrorCode},
@@ -1240,6 +1240,11 @@ pub async fn scan_task(app: tauri::AppHandle, state: AppState, file_id: String) 
         None => return,
     };
 
+    let thread_limit = {
+        let s = state.settings.read().await;
+        s.thread_limit
+    };
+
     let tools_status = {
         let lock = state.tools.read().await;
         match lock.clone() {
@@ -1296,11 +1301,12 @@ pub async fn scan_task(app: tauri::AppHandle, state: AppState, file_id: String) 
     let state_files = state.files.clone();
 
     let scan_res = tokio::task::spawn_blocking(move || {
-        ff_core::run_quality_scan(
+        ff_core::run_quality_scan_with_threads(
             &tool_paths,
             &source_path,
             &media,
             &samples,
+            Some(thread_limit as u32),
             None,
             move |done, total| {
                 let app_p = app_for_prog.clone();

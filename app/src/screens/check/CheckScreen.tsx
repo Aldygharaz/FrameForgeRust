@@ -1,4 +1,4 @@
-import { useState, useEffect, type FC } from 'react';
+import { useState, useEffect, useRef, type FC } from 'react';
 import { useStore } from '../../store';
 import { S } from '../../strings';
 import { api } from '../../lib/tauri';
@@ -44,6 +44,7 @@ export const CheckScreen: FC<CheckScreenProps> = ({ isDragOver }) => {
   const hideToast = useStore((s) => s.hideToast);
 
   const [copied, setCopied] = useState(false);
+  const planSeqRef = useRef(0);
 
   const selectedFile =
     selectedFileId && files[selectedFileId]
@@ -57,6 +58,9 @@ export const CheckScreen: FC<CheckScreenProps> = ({ isDragOver }) => {
     profiles.find((p) => p.enabled && p.pinned) ??
     profiles[0];
 
+  const activeFileId = selectedFile?.id ?? null;
+  const activeProfileId = selectedProfile?.id ?? null;
+
   const cacheKey =
     selectedFile && selectedProfile
       ? `${selectedFile.id}:${selectedProfile.id}`
@@ -65,42 +69,54 @@ export const CheckScreen: FC<CheckScreenProps> = ({ isDragOver }) => {
 
   // Debounced build_plan (single or batch)
   useEffect(() => {
-    if (!selectedFile || !selectedProfile) return;
+    if (!activeFileId || !activeProfileId) return;
 
+    const seq = ++planSeqRef.current;
     const effectiveSettings = {
       ...exportSettings,
-      profile_id: selectedProfile.id,
+      profile_id: activeProfileId,
     };
 
     const timer = setTimeout(() => {
-      const activeFileIds = selectedFileIds.length > 0 ? selectedFileIds : [selectedFile.id];
-      const activeProfileIds = selectedProfileIds.length > 0 ? selectedProfileIds : [selectedProfile.id];
+      const activeFileIds = selectedFileIds.length > 0 ? selectedFileIds : [activeFileId];
+      const activeProfileIds = selectedProfileIds.length > 0 ? selectedProfileIds : [activeProfileId];
 
       if (activeFileIds.length > 1 || activeProfileIds.length > 1) {
         api
           .buildBatchPlan(activeFileIds, activeProfileIds, effectiveSettings)
           .then((res) => {
-            setBatchPlanResult(res);
+            if (planSeqRef.current === seq) {
+              setBatchPlanResult(res);
+            }
           })
           .catch((err) => {
-            console.warn('Failed to build batch plan:', err);
+            if (planSeqRef.current === seq) {
+              console.warn('Failed to build batch plan:', err);
+            }
           });
       } else {
         api
-          .buildPlan(selectedFile.id, effectiveSettings)
+          .buildPlan(activeFileId, effectiveSettings)
           .then((plan) => {
-            setPlanSummary(plan);
+            if (planSeqRef.current === seq) {
+              setPlanSummary(plan);
+            }
           })
           .catch((err) => {
-            console.warn('Failed to build plan:', err);
+            if (planSeqRef.current === seq) {
+              console.warn('Failed to build plan:', err);
+            }
           });
       }
     }, 120);
 
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      planSeqRef.current += 1;
+    };
   }, [
-    selectedFile?.id,
-    selectedProfile?.id,
+    activeFileId,
+    activeProfileId,
     selectedFileIds,
     selectedProfileIds,
     exportSettings,
@@ -212,6 +228,7 @@ export const CheckScreen: FC<CheckScreenProps> = ({ isDragOver }) => {
         <div role="tabpanel">
           {activeTab === 'summary' ? (
             <SummaryTab
+              key={`${selectedFile.id}:${selectedProfile?.id ?? 'none'}`}
               profile={selectedProfile}
               report={currentReport}
             />

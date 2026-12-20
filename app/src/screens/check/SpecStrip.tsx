@@ -73,29 +73,40 @@ export function SpecStrip({ media }: SpecStripProps) {
   ];
 
   return (
-    <div className="grid grid-cols-6 border-y border-line py-3.5 select-none">
-      {cells.map((cell, idx) => (
-        <div
-          key={cell.label}
-          className={`flex flex-col gap-1 px-4 ${
-            idx === 0 ? 'pl-0 border-l-0' : 'border-l border-line'
-          }`}
-        >
-          <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-text-muted">
-            {cell.label}
-          </span>
-          <span
-            className={`font-['Inter_Tight',sans-serif] text-[16px] font-normal tracking-[-0.01em] whitespace-nowrap ${
-              cell.value ? 'text-text' : 'text-text-faint'
-            }`}
+    <div className="grid grid-cols-3 xl:grid-cols-[1.35fr_0.9fr_1.05fr_0.9fr_0.9fr_0.9fr] border-y border-line py-3.5 select-none">
+      {cells.map((cell, idx) => {
+        const displayValue = cell.value ?? S.strip.unknown;
+        const displaySub = cell.sub ?? '—';
+        const rowPad = idx < 3 ? 'pb-3 xl:pb-0' : 'border-t border-line pt-3 xl:border-t-0 xl:pt-0';
+        const colLeft =
+          idx % 3 === 0
+            ? 'pl-0 border-l-0 xl:pl-2.5 xl:border-l xl:border-line'
+            : 'border-l border-line';
+        const firstColReset = idx === 0 ? 'xl:pl-0 xl:border-l-0' : '';
+        const lastColPad = idx === cells.length - 1 ? 'xl:pr-0' : '';
+        return (
+          <div
+            key={cell.label}
+            title={`${cell.label}: ${displayValue} (${displaySub})`}
+            className={`min-w-0 flex flex-col gap-1 px-3 xl:px-2.5 ${rowPad} ${colLeft} ${firstColReset} ${lastColPad}`}
           >
-            {cell.value ?? S.strip.unknown}
-          </span>
-          <span className="truncate text-[12px] text-text-muted">
-            {cell.sub ?? '—'}
-          </span>
-        </div>
-      ))}
+            <span className="truncate text-[11px] font-semibold uppercase tracking-[0.08em] text-text-muted">
+              {cell.label}
+            </span>
+            <span
+              title={displayValue}
+              className={`truncate font-['Inter_Tight',sans-serif] text-[16px] font-normal tracking-[-0.01em] ${
+                cell.value ? 'text-text' : 'text-text-faint'
+              }`}
+            >
+              {displayValue}
+            </span>
+            <span title={displaySub} className="truncate text-[12px] text-text-muted">
+              {displaySub}
+            </span>
+          </div>
+        );
+      })}
     </div>
   );
 }

@@ -1,6 +1,44 @@
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+const QUALITY_ANALYSIS_MAX_WIDTH: u32 = 960;
+
+/// Compute bounded worker count for quality scan:
+/// `min(max(cores/2, 1), 3)`, optionally capped by `thread_limit` from Settings.
+pub fn compute_scan_pool_size(thread_limit: Option<u32>) -> usize {
+    let cores = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(2);
+    let default_pool = (cores / 2).clamp(1, 3);
+    match thread_limit {
+        Some(limit) if limit > 0 => (limit as usize).clamp(1, default_pool),
+        _ => default_pool,
+    }
+}
+
+/// Compute black/freeze pass windows:
+/// - `duration > 600s`: 3 × 20s windows (start, middle, end)
+/// - otherwise: single full pass `(None, None)`
+pub fn compute_black_freeze_windows(duration_s: Option<f64>) -> Vec<(Option<f64>, Option<f64>)> {
+    match duration_s {
+        Some(d) if d > 600.0 => vec![
+            (Some(0.0), Some(20.0)),
+            (Some((d / 2.0 - 10.0).max(0.0)), Some(20.0)),
+            (Some((d - 20.0).max(0.0)), Some(20.0)),
+        ],
+        _ => vec![(None, None)],
+    }
+}
+
+/// Scale `cropdetect` height back to source display coordinates after `scale='min(960,iw)':-2`.
+pub fn scale_crop_height_back(crop_h: u32, display_width: u32) -> f64 {
+    if display_width > QUALITY_ANALYSIS_MAX_WIDTH {
+        crop_h as f64 * (display_width as f64 / QUALITY_ANALYSIS_MAX_WIDTH as f64)
+    } else {
+        crop_h as f64
+    }
+}
 
 use crate::error::{AppError, ErrorCode};
 use crate::exec::spawn_child_sync;
@@ -310,18 +348,42 @@ pub fn evaluate_indicator(
     })
 }
 
-/// Run full quality scan on a video file.
-/// Emits progress after each segment via on_progress(done, total).
+/// Run full quality scan on a video file with default thread limit.
+/// Emits progress after each step via on_progress(done, total).
 pub fn run_quality_scan<F>(
     tools: &ToolPaths,
     source_path: &Path,
     media: &MediaInfo,
     samples: &[SamplePoint],
     cancel: Option<Arc<AtomicBool>>,
+    on_progress: F,
+) -> Result<QualityReport, AppError>
+where
+    F: FnMut(u32, u32) + Send,
+{
+    run_quality_scan_with_threads(
+        tools,
+        source_path,
+        media,
+        samples,
+        None,
+        cancel,
+        on_progress,
+    )
+}
+
+/// Run full quality scan on a video file using up to `thread_limit` parallel segment workers.
+pub fn run_quality_scan_with_threads<F>(
+    tools: &ToolPaths,
+    source_path: &Path,
+    media: &MediaInfo,
+    samples: &[SamplePoint],
+    thread_limit: Option<u32>,
+    cancel: Option<Arc<AtomicBool>>,
     mut on_progress: F,
 ) -> Result<QualityReport, AppError>
 where
-    F: FnMut(u32, u32),
+    F: FnMut(u32, u32) + Send,
 {
     let duration = media.duration_s;
     let (timestamps, is_single_segment, sampled_only) = compute_sample_timestamps(duration);
@@ -367,12 +429,12 @@ where
         });
     }
 
-    // Build filter list for segment scan
+    // Build filter list for segment scan (analysed at max 960px wide per Phase 6I A2)
     let mut filter_chain = Vec::new();
     if has_idet {
         filter_chain.push("idet".to_string());
     }
-    filter_chain.push("scale='min(1920\\,iw)':-2".to_string());
+    filter_chain.push(format!("scale='min({QUALITY_ANALYSIS_MAX_WIDTH}\\,iw)':-2"));
     if has_cropdetect {
         filter_chain.push("cropdetect=round=2:reset=0".to_string());
     }
@@ -395,70 +457,14 @@ where
     } else {
         timestamps.iter().map(|&t| Some(t)).collect()
     };
-    let total_steps = (scan_timestamps.len() + 1) as u32; // segments + black/freeze pass
-    let mut done_steps = 0u32;
 
-    let mut segment_metrics = Vec::new();
-
-    for (i, t_opt) in scan_timestamps.iter().enumerate() {
-        if let Some(c) = &cancel {
-            if c.load(Ordering::Relaxed) {
-                return Err(AppError {
-                    code: ErrorCode::Cancelled,
-                    message: "Quality scan cancelled".into(),
-                    detail: None,
-                });
-            }
-        }
-
-        let mut args = vec!["-hide_banner", "-nostdin", "-nostats", "-loglevel", "info"];
-
-        let t_str;
-        if let Some(t) = t_opt {
-            t_str = format!("{:.3}", t);
-            args.extend_from_slice(&["-ss", &t_str, "-t", "2"]);
-        }
-
-        args.extend_from_slice(&[
-            "-i", &src_str, "-map", "0:v:0", "-an", "-sn", "-dn", "-vf", &vf_str, "-f", "null", "-",
-        ]);
-
-        let child_res = spawn_child_sync(&tools.ffmpeg, &args, cancel.clone());
-        if let Ok(output) = child_res {
-            let mut m = parse_signalstats_lines(&output.stdout);
-            let (tff, bff, prog, undet, blur_mean, block_mean) = parse_idet_summary(&output.stderr);
-            m.idet_tff = tff;
-            m.idet_bff = bff;
-            m.idet_progressive = prog;
-            m.idet_undetermined = undet;
-
-            if m.blur.is_none() {
-                m.blur = blur_mean;
-            }
-            if m.block.is_none() {
-                m.block = block_mean;
-            }
-            tracing::debug!(
-                "[METRICS] segment {}: y_dif={:?}, blur={:?}, block={:?}",
-                i,
-                m.y_dif,
-                m.blur,
-                m.block
-            );
-            segment_metrics.push(m);
-        } else {
-            segment_metrics.push(SegmentMetrics::default());
-        }
-
-        done_steps += 1;
-        on_progress(done_steps, total_steps);
-    }
-
-    // 2. Black & Freeze scan
-    let mut black_intervals = Vec::new();
-    let mut freeze_intervals = Vec::new();
-
-    if has_blackdetect || has_freezedetect {
+    let run_bf = has_blackdetect || has_freezedetect;
+    let bf_windows = if run_bf {
+        compute_black_freeze_windows(duration)
+    } else {
+        Vec::new()
+    };
+    let bf_chain = if run_bf {
         let mut bf_filters = vec!["scale=320:-2".to_string()];
         if has_blackdetect {
             bf_filters.push("blackdetect=d=0.5:pix_th=0.10".into());
@@ -466,35 +472,180 @@ where
         if has_freezedetect {
             bf_filters.push("freezedetect=n=-60dB:d=2".into());
         }
-        let bf_chain = bf_filters.join(",");
+        bf_filters.join(",")
+    } else {
+        String::new()
+    };
 
-        let is_long = duration.unwrap_or(0.0) > 600.0; // > 10 min
-        let mut bf_args = vec!["-hide_banner", "-nostdin", "-nostats", "-loglevel", "info"];
+    #[derive(Clone, Copy)]
+    enum ScanTask {
+        Segment(usize, Option<f64>),
+        BlackFreeze(usize, Option<f64>, Option<f64>),
+    }
 
-        let bf_t_str;
-        if is_long {
-            // run on first 30s as sampled
-            bf_t_str = "30".to_string();
-            bf_args.extend_from_slice(&["-t", &bf_t_str]);
+    let mut tasks = Vec::with_capacity(scan_timestamps.len() + bf_windows.len());
+    for (idx, &t_opt) in scan_timestamps.iter().enumerate() {
+        tasks.push(ScanTask::Segment(idx, t_opt));
+    }
+    for (win_idx, &(ss_opt, dur_opt)) in bf_windows.iter().enumerate() {
+        tasks.push(ScanTask::BlackFreeze(win_idx, ss_opt, dur_opt));
+    }
+
+    let total_steps = tasks.len().max(1) as u32;
+    let pool_size = compute_scan_pool_size(thread_limit).min(tasks.len().max(1));
+    let next_idx = AtomicUsize::new(0);
+    let done_steps = AtomicUsize::new(0);
+    let progress_cb = Mutex::new(&mut on_progress);
+    let segment_slots: Mutex<Vec<Option<SegmentMetrics>>> =
+        Mutex::new(vec![None; scan_timestamps.len()]);
+    let bf_slots: Mutex<Vec<(Vec<BlackInterval>, Vec<FreezeInterval>)>> =
+        Mutex::new(vec![(Vec::new(), Vec::new()); bf_windows.len()]);
+
+    std::thread::scope(|s| {
+        for _ in 0..pool_size {
+            s.spawn(|| loop {
+                if cancel.as_ref().is_some_and(|c| c.load(Ordering::Relaxed)) {
+                    break;
+                }
+                let task_i = next_idx.fetch_add(1, Ordering::Relaxed);
+                let Some(&task) = tasks.get(task_i) else {
+                    break;
+                };
+
+                match task {
+                    ScanTask::Segment(idx, t_opt) => {
+                        let mut args =
+                            vec!["-hide_banner", "-nostdin", "-nostats", "-loglevel", "info"];
+                        let t_str;
+                        if let Some(t) = t_opt {
+                            t_str = format!("{:.3}", t);
+                            args.extend_from_slice(&["-ss", &t_str, "-t", "2"]);
+                        }
+                        args.extend_from_slice(&[
+                            "-i", &src_str, "-map", "0:v:0", "-an", "-sn", "-dn", "-vf", &vf_str,
+                            "-f", "null", "-",
+                        ]);
+
+                        let m = match spawn_child_sync(&tools.ffmpeg, &args, cancel.clone()) {
+                            Ok(output) => {
+                                let mut parsed = parse_signalstats_lines(&output.stdout);
+                                let (tff, bff, prog, undet, blur_mean, block_mean) =
+                                    parse_idet_summary(&output.stderr);
+                                parsed.idet_tff = tff;
+                                parsed.idet_bff = bff;
+                                parsed.idet_progressive = prog;
+                                parsed.idet_undetermined = undet;
+                                if parsed.blur.is_none() {
+                                    parsed.blur = blur_mean;
+                                }
+                                if parsed.block.is_none() {
+                                    parsed.block = block_mean;
+                                }
+                                tracing::debug!(
+                                    "[METRICS] segment {}: y_dif={:?}, blur={:?}, crop_h={:?}",
+                                    idx,
+                                    parsed.y_dif,
+                                    parsed.blur,
+                                    parsed.crop_h
+                                );
+                                parsed
+                            }
+                            Err(_) => SegmentMetrics::default(),
+                        };
+
+                        if let Ok(mut guard) = segment_slots.lock() {
+                            guard[idx] = Some(m);
+                        }
+                    }
+                    ScanTask::BlackFreeze(win_idx, ss_opt, dur_opt) => {
+                        let run_bf_attempt = |use_hwaccel: bool| {
+                            let mut bf_args =
+                                vec!["-hide_banner", "-nostdin", "-nostats", "-loglevel", "info"];
+                            if use_hwaccel {
+                                bf_args.extend_from_slice(&["-hwaccel", "auto"]);
+                            }
+                            let ss_str;
+                            if let Some(ss) = ss_opt {
+                                ss_str = format!("{:.3}", ss);
+                                bf_args.extend_from_slice(&["-ss", &ss_str]);
+                            }
+                            let dur_str;
+                            if let Some(d) = dur_opt {
+                                dur_str = format!("{:.3}", d);
+                                bf_args.extend_from_slice(&["-t", &dur_str]);
+                            }
+                            bf_args.extend_from_slice(&[
+                                "-i", &src_str, "-map", "0:v:0", "-an", "-sn", "-dn", "-vf",
+                                &bf_chain, "-f", "null", "-",
+                            ]);
+                            spawn_child_sync(&tools.ffmpeg, &bf_args, cancel.clone())
+                        };
+
+                        let output_opt = match run_bf_attempt(true) {
+                            Ok(out) if out.status == 0 => Some(out),
+                            Err(e) if e.code == ErrorCode::Cancelled => None,
+                            _ => run_bf_attempt(false).ok(),
+                        };
+
+                        if let Some(output) = output_opt {
+                            let blacks = if has_blackdetect {
+                                parse_blackdetect(&output.stderr)
+                            } else {
+                                Vec::new()
+                            };
+                            let freezes = if has_freezedetect {
+                                parse_freezedetect(&output.stderr)
+                            } else {
+                                Vec::new()
+                            };
+                            if let Ok(mut guard) = bf_slots.lock() {
+                                guard[win_idx] = (blacks, freezes);
+                            }
+                        }
+                    }
+                }
+
+                if cancel.as_ref().is_some_and(|c| c.load(Ordering::Relaxed)) {
+                    break;
+                }
+
+                if let Ok(mut cb) = progress_cb.lock() {
+                    let done = (done_steps.fetch_add(1, Ordering::Relaxed) + 1) as u32;
+                    (*cb)(done, total_steps);
+                }
+            });
         }
+    });
 
-        bf_args.extend_from_slice(&[
-            "-i", &src_str, "-map", "0:v:0", "-an", "-sn", "-dn", "-vf", &bf_chain, "-f", "null",
-            "-",
-        ]);
+    if cancel.as_ref().is_some_and(|c| c.load(Ordering::Relaxed)) {
+        return Err(AppError {
+            code: ErrorCode::Cancelled,
+            message: "Quality scan cancelled".into(),
+            detail: None,
+        });
+    }
 
-        if let Ok(output) = spawn_child_sync(&tools.ffmpeg, &bf_args, cancel) {
-            if has_blackdetect {
-                black_intervals = parse_blackdetect(&output.stderr);
-            }
-            if has_freezedetect {
-                freeze_intervals = parse_freezedetect(&output.stderr);
-            }
+    if !run_bf {
+        // Ensure final step completion is emitted when black/freeze detection isn't available
+        let done = done_steps.load(Ordering::Relaxed) as u32;
+        if done < total_steps {
+            on_progress(total_steps, total_steps);
         }
     }
 
-    done_steps += 1;
-    on_progress(done_steps, total_steps);
+    let segment_metrics: Vec<SegmentMetrics> = segment_slots
+        .into_inner()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|m| m.unwrap_or_default())
+        .collect();
+
+    let mut black_intervals = Vec::new();
+    let mut freeze_intervals = Vec::new();
+    for (blacks, freezes) in bf_slots.into_inner().unwrap_or_default() {
+        black_intervals.extend(blacks);
+        freeze_intervals.extend(freezes);
+    }
 
     // Evaluate Noise
     if has_signalstats {
@@ -681,13 +832,15 @@ where
         }
     }
 
-    // Letterbox / Padding check from cropdetect
+    // Letterbox / Padding check from cropdetect (scaled back from 960px analysis width)
     if has_cropdetect {
         if let Some(video) = &media.video {
+            let disp_h = video.display_height.max(1) as f64;
             let mut letterbox_samples = Vec::new();
             for (idx, m) in segment_metrics.iter().enumerate() {
                 if let Some(ch) = m.crop_h {
-                    if (ch as f64 / video.height as f64) < LETTERBOX_CROP_RATIO {
+                    let unscaled_h = scale_crop_height_back(ch, video.display_width);
+                    if (unscaled_h / disp_h) < LETTERBOX_CROP_RATIO {
                         letterbox_samples.push(idx as u32);
                     }
                 }
@@ -893,5 +1046,30 @@ lavfi.block=0.054000
             extreme_factor,
         );
         assert!(f_none.is_none());
+    }
+
+    #[test]
+    fn phase6i_pool_and_windows_and_crop_scale() {
+        assert_eq!(compute_scan_pool_size(Some(1)), 1);
+        let auto_pool = compute_scan_pool_size(None);
+        assert!((1..=3).contains(&auto_pool));
+
+        let short_wins = compute_black_freeze_windows(Some(60.0));
+        assert_eq!(short_wins, vec![(None, None)]);
+
+        let long_wins = compute_black_freeze_windows(Some(1200.0));
+        assert_eq!(long_wins.len(), 3);
+        assert_eq!(long_wins[0], (Some(0.0), Some(20.0)));
+        assert_eq!(long_wins[1], (Some(590.0), Some(20.0)));
+        assert_eq!(long_wins[2], (Some(1180.0), Some(20.0)));
+
+        // 4K 3840x2160 analyzed at 960x540 -> scaled back = 2160
+        assert!((scale_crop_height_back(540, 3840) - 2160.0).abs() < 0.01);
+        // 1920x1080 letterbox crop_h=400 at 960x540 -> scaled back = 800
+        assert!((scale_crop_height_back(400, 1920) - 800.0).abs() < 0.01);
+        // 1280x720 -> 960x540, crop_h=540 -> 720
+        assert!((scale_crop_height_back(540, 1280) - 720.0).abs() < 0.01);
+        // 720x480 (<960) -> unscaled
+        assert!((scale_crop_height_back(480, 720) - 480.0).abs() < 0.01);
     }
 }

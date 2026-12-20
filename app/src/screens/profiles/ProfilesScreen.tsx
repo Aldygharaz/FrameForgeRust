@@ -349,7 +349,7 @@ export const ProfilesScreen: FC = () => {
                   <span>{profileDetail.summary.context_label}</span>
                   <span>·</span>
                   <span className="font-mono text-[11px]">
-                    Schema v1 (v{profileDetail.summary.version})
+                    Schema v1
                   </span>
                   {profileDetail.summary.last_verified && (
                     <>
@@ -416,59 +416,79 @@ export const ProfilesScreen: FC = () => {
                 Rules & Tolerances
               </span>
 
-              <div className="border border-line rounded-[12px] overflow-hidden">
-                <table className="w-full text-left border-collapse text-[12px]">
+              <div className="border border-line rounded-[12px] overflow-x-auto">
+                <table className="table-fixed w-full text-left border-collapse text-[12px]">
                   <thead>
                     <tr className="bg-raised/60 border-b border-line text-[11px] uppercase tracking-[0.06em] text-text-muted">
-                      <th className="p-[10px_16px] font-medium">Rule</th>
-                      <th className="p-[10px_16px] font-medium">Expected Value</th>
-                      <th className="p-[10px_16px] font-medium">Status</th>
-                      <th className="p-[10px_16px] font-medium">Source</th>
-                      <th className="p-[10px_16px] font-medium text-right">Verified</th>
+                      <th className="w-[36%] xl:w-[34%] p-[10px_12px] font-medium">Rule</th>
+                      <th className="w-[26%] xl:w-[24%] p-[10px_12px] font-medium">Expected Value</th>
+                      <th className="w-[20%] xl:w-[16%] p-[10px_12px] font-medium">Status</th>
+                      <th className="w-[18%] xl:w-[16%] p-[10px_12px] font-medium">Source</th>
+                      <th className="hidden xl:table-cell xl:w-[10%] p-[10px_12px] font-medium text-right">
+                        Verified
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
-                    {profileDetail.rules.map((rule) => (
-                      <tr
-                        key={rule.id}
-                        className="border-b border-line/50 hover:bg-raised/30 transition-colors"
-                      >
-                        <td className="p-[10px_16px] font-medium text-text">
-                          <div>{rule.label}</div>
-                          {rule.note && (
-                            <div className="text-[11px] text-text-muted font-normal mt-0.5">
-                              {rule.note}
-                            </div>
-                          )}
-                        </td>
-                        <td className="p-[10px_16px] font-mono text-text">
-                          {rule.value_formatted}
-                        </td>
-                        <td className="p-[10px_16px]">
-                          <span
-                            className={`px-[6px] py-[2px] rounded text-[11px] font-medium ${
-                              rule.status === 'required'
-                                ? 'bg-action/20 text-action'
-                                : 'bg-warn/20 text-warn'
-                            }`}
-                          >
-                            {rule.status}
-                          </span>
-                        </td>
-                        <td className="p-[10px_16px] text-text-muted">
-                          {rule.source_type}
-                        </td>
-                        <td className="p-[10px_16px] text-right">
-                          <span
-                            className={`font-mono text-[11px] ${
-                              rule.verified ? 'text-pass' : 'text-text-muted'
-                            }`}
-                          >
-                            {rule.verified ? 'Yes' : 'No'}
-                          </span>
-                        </td>
-                      </tr>
-                    ))}
+                    {profileDetail.rules.map((rule) => {
+                      const sourceLabel =
+                        rule.source_type === 'official' ||
+                        rule.source_type === 'official_ads' ||
+                        rule.source_type === 'official_api'
+                          ? S.summary.src.official
+                          : rule.source_type === 'community'
+                          ? S.summary.src.community
+                          : S.summary.src.app;
+                      return (
+                        <tr
+                          key={rule.id}
+                          className="border-b border-line/50 hover:bg-raised/30 transition-colors"
+                        >
+                          <td className="min-w-0 p-[10px_12px] font-medium text-text break-words align-top">
+                            <div>{rule.label}</div>
+                            {rule.note && (
+                              <div className="text-[11px] text-text-muted font-normal mt-0.5">
+                                {rule.note}
+                              </div>
+                            )}
+                          </td>
+                          <td className="min-w-0 p-[10px_12px] font-mono text-text [overflow-wrap:anywhere] whitespace-pre-line align-top">
+                            {rule.value_formatted}
+                          </td>
+                          <td className="min-w-0 p-[10px_12px] align-top">
+                            <span
+                              className={`inline-block whitespace-nowrap px-[6px] py-[2px] rounded text-[11px] font-medium ${
+                                rule.status === 'required'
+                                  ? 'bg-action/20 text-action'
+                                  : 'bg-warn/20 text-warn'
+                              }`}
+                            >
+                              {rule.status}
+                            </span>
+                          </td>
+                          <td className="min-w-0 p-[10px_12px] text-text-muted break-words align-top">
+                            <span>{sourceLabel}</span>
+                            {rule.verified && (
+                              <span
+                                className="xl:hidden ml-1 font-mono text-[11px] text-pass"
+                                title="Verified"
+                              >
+                                ✓
+                              </span>
+                            )}
+                          </td>
+                          <td className="hidden xl:table-cell p-[10px_12px] text-right align-top">
+                            <span
+                              className={`font-mono text-[11px] ${
+                                rule.verified ? 'text-pass' : 'text-text-muted'
+                              }`}
+                            >
+                              {rule.verified ? 'Yes' : 'No'}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

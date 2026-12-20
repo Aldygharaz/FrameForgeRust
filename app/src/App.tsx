@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { ErrorBoundary } from './app/ErrorBoundary';
 import { Shell } from './app/Shell';
 import { useTauriEvents } from './app/useTauriEvents';
 import { useStore } from './store';
@@ -66,5 +67,9 @@ export default function App() {
     return <div style={{ minHeight: '100vh', background: '#0A0B0D' }} />;
   }
 
-  return <Shell />;
+  return (
+    <ErrorBoundary>
+      <Shell />
+    </ErrorBoundary>
+  );
 }

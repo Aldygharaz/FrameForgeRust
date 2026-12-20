@@ -15,6 +15,8 @@ export const SummaryTab: FC<SummaryTabProps> = ({ profile, report }) => {
   const files = useStore((s) => s.files);
   const setViewerSampleIndex = useStore((s) => s.setViewerSampleIndex);
 
+  const [passedOpenState, setPassedOpen] = useState<boolean | null>(null);
+
   const selectedFile = selectedFileId ? files[selectedFileId] : null;
   const isScanning = selectedFile?.state && typeof selectedFile.state === 'object' && 'scanning' in selectedFile.state;
   const scanProgress = isScanning
@@ -40,7 +42,7 @@ export const SummaryTab: FC<SummaryTabProps> = ({ profile, report }) => {
   const passedChecks = report.checks.filter((c) => c.status === 'pass');
 
   // Default passed toggle open if no notes exist
-  const [passedOpen, setPassedOpen] = useState(noteChecks.length === 0);
+  const passedOpen = passedOpenState ?? noteChecks.length === 0;
 
   const getSourceLabel = (check: Check): string => {
     switch (check.source_type) {

@@ -196,12 +196,12 @@ export const JobRow: FC<JobRowProps> = ({
   return (
     <div
       onClick={isSelectable ? onSelect : undefined}
-      className={`border-t border-line py-[18px] px-0 transition-colors ${
+      className={`border-t py-[18px] px-4 rounded-[12px] transition-colors ${
         isSelectable ? 'cursor-pointer' : ''
       } ${
         isSelected
-          ? 'bg-raised rounded-[12px] p-[18px_16px] -mx-[16px] border-t-transparent'
-          : ''
+          ? 'bg-raised border-t-transparent'
+          : 'border-line'
       }`}
     >
       <div className="grid grid-cols-[48px_1fr_auto] gap-x-4 gap-y-1 items-center">

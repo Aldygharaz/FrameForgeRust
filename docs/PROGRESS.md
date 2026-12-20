@@ -17,7 +17,9 @@ Status board. Gemini updates this at the end of every phase (format in GEMINI.md
 | 6D | Settings screen looks like the design (review fix) | ✅ SELESAI (lapor Gemini, dicek Claude 2026-12-02) |
 | 6E | Full audit fixes (crash, export runner, cache, build) | ✅ SELESAI (lapor Gemini, dicek Claude 2026-12-09) |
 | 6F | Command line (frameforge-cli) | ✅ SELESAI (lapor Gemini, dicek Claude 2026-12-09) |
-| 6G | Audit round 2 fixes (lock order, fresh build, 4K YouTube, small) | ✅ SELESAI (lapor Gemini 2026-12-09) |
+| 6G | Audit round 2 fixes (lock order, fresh build, 4K YouTube, small) | ✅ SELESAI (lapor Gemini, dicek Claude 2026-12-12) |
+| 6H | UI crash (blank window) + UI polish | ✅ SELESAI (lapor Gemini, dicek Claude 2026-12-12) |
+| 6I | Faster quality scan + release check | ✅ SELESAI (lapor Gemini 2026-12-12) |
 | 8 | AI upscaling (v1.1) | later |
 
 ## Decisions already made (2026-11-23, Claude review of master prompt v2)
@@ -1012,4 +1014,108 @@ Masalah tersisa:
 Cara jalanin:
   cd app; npm run tauri dev
   # build installer produksi:
+  cd app; npm run build:app
+
+## Fase 6H — UI crash + UI polish — SELESAI
+Yang dikerjakan:
+- **H1 (P0, blank window di SummaryTab):** Pindahkan `useState<boolean | null>(null)` ke atas early return `if (!profile || !report)` di `app/src/screens/check/SummaryTab.tsx` dan tambah `key={`${selectedFile.id}:${selectedProfile?.id ?? 'none'}`}` di `app/src/screens/check/CheckScreen.tsx` agar state lipat panel `passed` reset per file/profil tanpa mengubah jumlah hook antar render.
+- **H2 (P1, CanvasSection hooks order):** Pindahkan 3 `useState` (`customInputW`, `customInputH`, `customError`) ke atas `if (exportSettings.action === 'check') return null;` di `app/src/screens/check/CanvasSection.tsx`.
+- **H3 (P1, ErrorBoundary):** Tambah `app/src/app/ErrorBoundary.tsx` membungkus `<Shell />` di `app/src/App.tsx`; mencatat error + componentStack lewat `console.error` dan menampilkan `"Something went wrong in this screen."` dengan tombol **Reload** dan **Open log folder**.
+- **H4 (P1, Lint & guard test):** Tambah `eslint` (`^9.39.5`), `typescript-eslint`, `eslint-plugin-react-hooks`, `@testing-library/react`, dan `jsdom` (alasan per paket sesuai spesifikasi H4 untuk rule hooks & test komponen DOM); buat `app/eslint.config.js` (`react-hooks/rules-of-hooks: error`, `react-hooks/exhaustive-deps: warn`), perbarui script `lint` & `test` di `app/package.json`, buat `app/src/test/report.json` dari output `frameforge-cli check ... --json`, serta tambah `SummaryTab.test.tsx` dan `CanvasSection.test.tsx`.
+- **H5 (P2, Performance & Tools encoder):** Filter `enc.kind !== 'cpu'` di `SettingsScreen.tsx` agar encoder CPU tidak tampil di daftar hardware; tampilkan `"No hardware encoder found on this PC."` bila kosong, dan di bagian Tools tampilkan `hwLastTested` hanya jika minimal 1 HW encoder bukan `not_run` (jika belum dites tampilkan `"Not tested yet."`).
+- **H6 (P2, Profiles rules table):** Hapus duplikat versi `Schema v1 (v1)` menjadi `Schema v1` di `ProfilesScreen.tsx`; ubah tabel aturan menjadi `table-fixed w-full` di dalam `overflow-x-auto` (`36%/24%/14%/16%/10%`) dengan `[overflow-wrap:anywhere]` di nilai ekspektasi agar kolom `Source` dan `Verified` tidak terpotong di `1360×860` maupun `1120×720`, serta petakan `source_type` menggunakan label `S.summary.src` (`Official` / `Community` / `App standard`).
+- **H7 (P2, SpecStrip di 1120×720 & 1360×860):** Ubah `SpecStrip.tsx` menjadi `grid-cols-3` di bawah `1280 px` (3 kolom × 2 baris tanpa potong teks) dan proporsi 6 kolom `[1.35fr_0.9fr_1.05fr_0.9fr_0.9fr_0.9fr]` dengan `min-w-0`, `truncate`, serta tooltip `title` teks penuh di `>= 1280 px`.
+- **H8 (P2, Queue selected row):** Samakan padding `px-4 py-[18px] rounded-[12px]` di `JobRow.tsx` untuk baris normal dan terpilih agar thumbnail & teks tidak bergeser kiri saat diklik.
+- **H9 (P2, 3 perbaikan kecil):**
+  1. `CheckScreen.tsx`: tambah `planSeqRef = useRef(0)` untuk mengabaikan respons `buildPlan` / `buildBatchPlan` yang usang saat file cepat berpindah.
+  2. `Viewer.tsx`: ekstrak `activeSampleIndex` agar `useEffect` `getFullResSample` patuh `react-hooks/exhaustive-deps` tanpa warning.
+  3. `commands.rs`: perbarui komentar urutan lock kanonik (`settings -> tools -> profiles -> compat_cache; never take an earlier lock while holding a later one`) di atas `commands.rs` (test `g1_settings_and_plan_lock_order_never_deadlocks` 2 task × 1000 iterasi sudah ada dari 6G).
+
+File yang dibuat/diubah:
+- app/src/app/ErrorBoundary.tsx (dibuat), app/src/App.tsx
+- app/eslint.config.js (dibuat), app/package.json, app/package-lock.json
+- app/src/test/report.json (dibuat)
+- app/src/screens/check/{SummaryTab.tsx, SummaryTab.test.tsx (dibuat), CanvasSection.tsx, CanvasSection.test.tsx (dibuat), CheckScreen.tsx, SpecStrip.tsx, Viewer.tsx}
+- app/src/screens/profiles/ProfilesScreen.tsx, app/src/screens/queue/JobRow.tsx, app/src/screens/settings/SettingsScreen.tsx
+- app/src-tauri/src/commands.rs
+- docs/design/screens/after-6H/{01-check-optimize-1360x860.png, 02-queue-1360x860.png, 03-profiles-1360x860.png, 04-settings-performance-1360x860.png, 05-about-1360x860.png, 06-check-min-1120x720.png} (dibuat)
+- docs/PROGRESS.md
+
+Tes & verifikasi yang dijalankan:
+- `cd app; npm run lint` → 0 error, 0 warning
+- `cd app; npm run build` → `tsc && vite build` lulus (`437ms`)
+- `cd app; npm test` (`eslint src && vitest run`) → 7 file tes / 23 tes lulus (`SummaryTab.test.tsx` + `CanvasSection.test.tsx` lulus)
+- `cd app; cargo test --workspace -- --test-threads=1` → `app_lib` `2 passed` (termasuk `g1_settings_and_plan_lock_order_never_deadlocks`), `ff-cli` `7 passed`, `ff-core` `186 passed; 9 ignored`, `audit_repro` `1 passed; 4 ignored`
+- `cd app; cargo clippy --workspace --all-targets -- -D warnings` → 0 warning
+- `cd app; cargo fmt --all -- --check` → exit 0
+- Uji klik UI interaktif headless Chrome + Vite + data engine `frameforge-cli` (5 video real, klik cepat Check/Optimize/Enhance, Summary/Specs, Queue, Profiles, semua sub-tab Settings, About di `1360×860` & `1120×720`) → 0 error console/page; `Queue` thumbnail offset kiri `[118, 118]` identik; `Profiles` `tableOverflowPx: -1`, tanpa `Schema v1 (v1)` maupun `app_default`; `Settings` Performance bebas CPU encoder & Tools menampilkan `"Not tested yet."`; `SpecStrip` 3×2 di `1120×720` `overlap: false`; 6 screenshot disimpan di `docs/design/screens/after-6H/`.
+
+Yang perlu Bos cek manual:
+1. Tinjau 6 screenshot di `docs/design/screens/after-6H/` dan jalankan `cd app; npm run tauri dev` bila ingin uji coba langsung di jendela desktop Windows.
+2. Setelah 6H dicek, ketik `"lanjut"` untuk melanjutkan ke Fase 6I (`docs/phases/PHASE-6I-SPEED-AND-RELEASE.md`), atau konfirmasi jika ingin commit & `git push` terlebih dahulu.
+
+Masalah tersisa:
+- Uji UI klik interaktif di atas dijalankan di Chromium headless terhadap server Vite dengan bridge Tauri IPC memakai data asli `frameforge-cli`; interaksi langsung pada binary Tauri GUI desktop belum diotomatisasi penuh.
+
+Cara jalanin:
+  cd app; npm run lint
+  cd app; npm test
+  cd app; npm run tauri dev
+
+## Fase 6I — Faster quality scan + release check — SELESAI
+Yang dikerjakan:
+- **Part C (sisa temuan 6H):**
+  - **C1 (`SummaryTab.test.tsx`):** Rerender pertama tanpa `key` (`report`: `undefined -> realReport` pada instance yang sama) dan rerender kedua dengan `key`; sudah diverifikasi gagal (`"Rendered more hooks than during the previous render."`) saat bug `useState` di bawah early-return dikembalikan sebentar, lalu lolos setelah dipulihkan.
+  - **C2 (`ProfilesScreen.tsx`):** Sembunyikan kolom `Verified` di bawah `1280 px` (`hidden xl:table-cell`), tampilkan tanda `✓` inline setelah `Source` pada lebar `< 1280 px`, beri `whitespace-nowrap` hanya pada badge `Status`, serta `min-w-0` + wrap pada kolom lain agar tidak bertumpuk di `1120×720`.
+  - **C3 (`profiles/registry.rs` & `ProfilesScreen.tsx`):** Ubah `format_rule_value` untuk objek JSON (mis. `{"h264":"high"}` → `H.264: High`, `color_sdr` → `Matrix: BT.709\nPrimaries: BT.709\nRange: Limited\nTransfer: BT.709`, `(min: null, max: 60)` → `≤ 60`) dan tambahkan `whitespace-pre-line` di sel tabel Profiles.
+  - **C4 (`ErrorBoundary.tsx`):** Ganti `text-[#0A0B0D]` pada tombol **Reload** menjadi token `text-ivory-ink`.
+  - **Bonus dari smoke test B5 (`ExportActions.tsx`):** Perbaiki `needsPreviewFirst` (`isEnhanceAction && !hasMatchingPreview`) agar tombol **Export** dan pintasan `Ctrl+Enter` aktif segera sesudah Preview Enhance selesai.
+- **Part A (Percepatan Quality Scan):**
+  - **A1:** Paralelkan `run_quality_scan_with_threads` (`scan.rs`) dan `extract_sample_frames` (`sample.rs`) memakai thread pool terbatas `min(max(cores/2, 1), 3)` (`compute_scan_pool_size`, menghormati `thread_limit` dari Settings via `commands::start_quality_scan`), dengan progres `done_steps` berurutan dan pembatalan bersama via `AtomicBool`.
+  - **A2:** Ubah skala analisis segmen menjadi `scale='min(960\,iw)':-2`, kalibrasi ulang `thresholds.rs` (`NOISE_THRESHOLD_YDIF = 3.8`, `NOISE_EXTREME_FACTOR = 1.3`; `BLUR_THRESHOLD = 6.5`, `BLUR_EXTREME_FACTOR = 1.12`), serta skalakan balik tinggi `cropdetect` × `(display_width / 960)` (`scale_crop_height_back`) terhadap `display_height`.
+  - **A3:** Tambah `-hwaccel auto` pada pass `blackdetect`/`freezedetect` dengan fallback otomatis 1× tanpa `-hwaccel` bila FFmpeg gagal; video `> 600 s` disampel 3 × 20 s (awal, tengah, akhir).
+  - **A4 (Perbandingan waktu & konsistensi 29 file tes):**
+    - `clip_60s_1080p.mp4` (60s): `11.33s` → **`5.18s`** (`<= 8s` tercapai)
+    - `h264_1080p30_169.mp4` (10s): `8.28s` → **`3.01s`** (cold cache incl. `extract_sample_frames` + probe + scan)
+    - `noisy.mp4`: `12.01s` → **`4.50s`**
+    - `h264_2160p30.mp4`: `7.33s` → **`4.31s`**
+    - `quality_testdata_calibration`: `53.75s` → **`19.83s`** (tetap pass: `21.64s` sesudah clippy)
+    - Hasil seluruh video tes: 25/27 video valid & 2 unreadable identik dengan baseline; 2 klip resolusi tinggi (`h264_2160p30.mp4`, `hevc_1440p60.mkv`) berubah dari false-positive `[letterbox]` ke `[]` karena bug penskalaan `crop_h` (`1080/2160`, `1080/1440`) ikut teratasi oleh A2 (`unscaled cropdetect` terverifikasi `2160` & `1440`).
+- **Part B (Release Readiness di Windows → `docs/RELEASE-CHECK.md`):**
+  - **B1 (Cold start):** `204 ms` (`0.20s–0.30s` ke jendela WebView2; `573–619 ms` ke DOM layar awal).
+  - **B2 (Idle RAM):** `98.3 MB` private working set across `7` proses (`app.exe` + 6 `msedgewebview2.exe`).
+  - **B3 (Active RAM, 20 file + 1 export 4K→1080p):** `1,093.9 MB` across `15` proses (`app + WebView2 = 136.1 MB`, `ffmpeg scan + encode = 956.2 MB`, `conhost = 1.6 MB`).
+  - **B4 (Tanpa FFmpeg vs Penuh):** `2.34 MiB` (`2,454,293` bytes) tanpa FFmpeg; `68.49 MiB` (`71,813,083` bytes) penuh dengan shared FFmpeg + CLI.
+  - **B5 (Smoke test instalasi bersih, `PATH` tanpa FFmpeg):** Install `/S` → `frameforge-cli tools` menemukan `FFmpeg` bundling (`15/15` filter) → `app.exe` menjalankan `h264_720p25.mov` → TikTok → Enhance Low → 9:16 → HD 1080p → Preview → Export → Verified (`1080×1920`, H.264).
+  - **B6 (Uninstall):** Folder program `%LOCALAPPDATA%\FrameForge\` terhapus habis; `%APPDATA%\com.frameforge.desktop\settings.json` (`547` bytes) serta `%LOCALAPPDATA%\com.frameforge.desktop\` (`EBWebView`, `jobs`, `logs`, `posters`, `previews`, `samples`, `thumbs`) tersisa saat `/S`.
+  - **B7 (Shared FFmpeg build):** Gyan.dev `9.1-full_build-shared` (`ffmpeg.exe` `666 KB`, `ffprobe.exe` `275 KB`, + 7 DLL via `bundle.resources`, versi & `15/15` filter identik; static build lama diarsipkan di `old usang/2026-12-12/`): ukuran installer turun **`124.63 MiB` → `68.49 MiB`** (**~45.0% lebih kecil**, melampaui syarat ≥ 30%, dipertahankan).
+  - **B8 (Daftar keputusan Bos):** dicatat di `docs/RELEASE-CHECK.md` (Code signing Azure Trusted Signing vs OV, auto-updater, dan file `LICENSE.txt` di `$INSTDIR`).
+
+File yang dibuat/diubah:
+- `docs/RELEASE-CHECK.md` (dibuat), `docs/PROGRESS.md`
+- `app/src/screens/check/{SummaryTab.test.tsx, ExportActions.tsx}`
+- `app/src/screens/profiles/ProfilesScreen.tsx`, `app/src/app/ErrorBoundary.tsx`
+- `app/crates/ff-core/src/{lib.rs, profiles/registry.rs, quality/mod.rs, quality/sample.rs, quality/scan.rs, quality/thresholds.rs}`
+- `app/src-tauri/{src/commands.rs, tauri.conf.json, tauri.release.conf.json}`
+- `old usang/2026-12-12/app/src-tauri/binaries/{ffmpeg,ffprobe}-x86_64-pc-windows-msvc.exe` (arsip static FFmpeg sebelum diganti shared binaries di `app/src-tauri/binaries/`)
+
+Tes & verifikasi yang dijalankan (pasca edit kode terakhir):
+- `cd app; cargo clippy --workspace --all-targets -- -D warnings` → 0 warning
+- `cd app; cargo fmt --all -- --check` → exit 0
+- `cd app; cargo test --workspace -- --test-threads=1` → `app_lib` `2 passed`, `ff-cli` `7 passed`, `ff-core` `188 passed; 9 ignored`
+- `cd app; cargo test -p ff-core --test audit_repro -- --include-ignored --test-threads=1` → `5 passed`
+- `cd app; cargo test -p ff-core quality::tests::quality_testdata_calibration -- --ignored --nocapture` → `1 passed` (`21.64s`, temuan identik)
+- `cd app; npm run lint && npm run build && npm test` → ESLint 0 error/warning, Vite OK (`383ms`), Vitest `7 passed / 23 passed`
+- Verifikasi headless Chrome (`verify_6h.mjs`) + `profiles show youtube-standard --json`: `0` raw JSON (`H.264: High`, `Matrix: BT.709`, `5.1: 512`), `Profiles` `1120×720` `tableOverflowPx: -1` & `hasRawJson: false`.
+
+Yang perlu Bos cek manual:
+1. Tinjau daftar keputusan di bagian B8 [RELEASE-CHECK.md](file:///c:/Users/RDZ/Documents/ProjectAPP/FrameForgeRust(FFR)/docs/RELEASE-CHECK.md) sebelum rilis publik (code signing, updater, peletakan file lisensi GPL di `$INSTDIR`).
+2. Beri izin jika perubahan siap di-commit + `git push` (dan jika mau rebuild final `npm run build:app` sesudah perubahan minor clippy/PROGRESS, meski kode runtime tidak berubah).
+
+Masalah tersisa:
+- Tidak ada (seluruh tes dan target Phase 6I terpenuhi).
+
+Cara jalanin:
+  cd app; npm test
+  cd app; cargo test -p ff-core quality::tests::quality_testdata_calibration -- --ignored --nocapture
   cd app; npm run build:app

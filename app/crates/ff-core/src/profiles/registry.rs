@@ -369,6 +369,27 @@ impl ProfileRegistry {
     }
 }
 
+fn format_object_token(raw: &str) -> String {
+    match raw.to_ascii_lowercase().as_str() {
+        "h264" => "H.264".to_string(),
+        "hevc" | "h265" => "HEVC".to_string(),
+        "av1" => "AV1".to_string(),
+        "vp9" => "VP9".to_string(),
+        "aac" => "AAC".to_string(),
+        "bt709" => "BT.709".to_string(),
+        "bt2020" => "BT.2020".to_string(),
+        "tv" => "Limited".to_string(),
+        "pc" => "Full".to_string(),
+        other => {
+            let mut chars = other.chars();
+            match chars.next() {
+                Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
+                None => String::new(),
+            }
+        }
+    }
+}
+
 pub fn format_rule_value(_rule_id: &str, val: &serde_json::Value) -> String {
     match val {
         serde_json::Value::String(s) => s.clone(),
@@ -386,13 +407,7 @@ pub fn format_rule_value(_rule_id: &str, val: &serde_json::Value) -> String {
                 .map(|v| match v {
                     serde_json::Value::String(s) => s.clone(),
                     serde_json::Value::Number(n) => n.to_string(),
-                    serde_json::Value::Object(_) => {
-                        if let Some((w, h)) = crate::profiles::parse_dims(v) {
-                            format!("{w} × {h}")
-                        } else {
-                            v.to_string()
-                        }
-                    }
+                    serde_json::Value::Object(_) => format_rule_value(_rule_id, v),
                     _ => v.to_string(),
                 })
                 .collect();
@@ -403,10 +418,35 @@ pub fn format_rule_value(_rule_id: &str, val: &serde_json::Value) -> String {
                 format!("{w} × {h}")
             } else if let Some(ss) = obj.get("short_side") {
                 format!("Short side ≥ {}", ss)
-            } else if let (Some(min), Some(max)) = (obj.get("min"), obj.get("max")) {
-                format!("{}–{}", min, max)
+            } else if obj.contains_key("min") || obj.contains_key("max") {
+                match (obj.get("min"), obj.get("max")) {
+                    (Some(min), Some(max)) if !min.is_null() && !max.is_null() => {
+                        format!("{}–{}", min, max)
+                    }
+                    (_, Some(max)) if !max.is_null() => format!("≤ {}", max),
+                    (Some(min), _) if !min.is_null() => format!("≥ {}", min),
+                    _ => "Any".to_string(),
+                }
             } else {
-                val.to_string()
+                obj.iter()
+                    .map(|(k, v)| {
+                        let k_fmt = format_object_token(k);
+                        let v_fmt = match v {
+                            serde_json::Value::String(s) => format_object_token(s),
+                            serde_json::Value::Array(items) => items
+                                .iter()
+                                .map(|it| match it {
+                                    serde_json::Value::String(s) => format_object_token(s),
+                                    other => format_rule_value(_rule_id, other),
+                                })
+                                .collect::<Vec<_>>()
+                                .join(", "),
+                            other => format_rule_value(_rule_id, other),
+                        };
+                        format!("{k_fmt}: {v_fmt}")
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
             }
         }
         serde_json::Value::Null => "None".to_string(),
@@ -428,5 +468,14 @@ mod tests {
 
         let v_width = json!({"width": 1920, "height": 1080});
         assert_eq!(format_rule_value("dimensions", &v_width), "1920 × 1080");
+    }
+
+    #[test]
+    fn format_rule_value_formats_objects_cleanly() {
+        let vp = json!({"h264": "high"});
+        assert_eq!(format_rule_value("video_profile", &vp), "H.264: High");
+
+        let fps = json!({"min": null, "max": 60});
+        assert_eq!(format_rule_value("frame_rate", &fps), "≤ 60");
     }
 }
