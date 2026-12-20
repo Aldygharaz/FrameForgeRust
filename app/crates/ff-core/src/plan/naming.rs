@@ -224,7 +224,7 @@ mod tests {
     #[test]
     fn long_stem_preserves_full_resolution_suffix() {
         let long_stem = "Video lucu banget 😂😂😂 ".repeat(12);
-        let out_dir = Path::new("C:\\Users\\RDZ\\Videos\\FrameForge");
+        let out_dir = Path::new("C:\\Users\\user\\Videos\\FrameForge");
         let (resolved, _) = resolve_output_path(
             &long_stem,
             "tiktok-vertical",

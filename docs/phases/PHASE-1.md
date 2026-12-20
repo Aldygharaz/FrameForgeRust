@@ -10,7 +10,7 @@
 ## Step 1 — Scaffold and restructure (commit after)
 
 ```powershell
-cd "C:\Users\RDZ\Documents\ProjectAPP\FrameForgeRust(FFR)"
+cd "<folder-project>"
 npm create tauri-app@latest app -- --template react-ts --manager npm
 cd app
 npm install

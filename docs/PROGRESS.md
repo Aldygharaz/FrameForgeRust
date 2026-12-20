@@ -1109,7 +1109,7 @@ Tes & verifikasi yang dijalankan (pasca edit kode terakhir):
 - Verifikasi headless Chrome (`verify_6h.mjs`) + `profiles show youtube-standard --json`: `0` raw JSON (`H.264: High`, `Matrix: BT.709`, `5.1: 512`), `Profiles` `1120×720` `tableOverflowPx: -1` & `hasRawJson: false`.
 
 Yang perlu Bos cek manual:
-1. Tinjau daftar keputusan di bagian B8 [RELEASE-CHECK.md](file:///c:/Users/RDZ/Documents/ProjectAPP/FrameForgeRust(FFR)/docs/RELEASE-CHECK.md) sebelum rilis publik (code signing, updater, peletakan file lisensi GPL di `$INSTDIR`).
+1. Tinjau daftar keputusan di bagian B8 [RELEASE-CHECK.md](RELEASE-CHECK.md) sebelum rilis publik (code signing, updater, peletakan file lisensi GPL di `$INSTDIR`).
 2. Beri izin jika perubahan siap di-commit + `git push` (dan jika mau rebuild final `npm run build:app` sesudah perubahan minor clippy/PROGRESS, meski kode runtime tidak berubah).
 
 Masalah tersisa:

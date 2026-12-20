@@ -238,7 +238,7 @@ async fn bug_named_gpu_encoder_dropped_when_encoders_empty() {
 #[test]
 fn bug_long_unicode_name_panics() {
     let stem = "Video lucu banget 😂😂 ".repeat(12); // typical downloaded TikTok title
-    let out = std::path::Path::new("C:\\Users\\RDZ\\Videos\\FrameForge");
+    let out = std::path::Path::new("C:\\Users\\user\\Videos\\FrameForge");
     for extra in 0..27 {
         let s = format!("{}{}", "a".repeat(extra), stem);
         let r = std::panic::catch_unwind(|| {
