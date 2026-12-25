@@ -3,6 +3,7 @@ import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialo
 import { useStore } from '../../store';
 import { S } from '../../strings';
 import { api } from '../../lib/tauri';
+import { errorMessage } from '../../lib/errors';
 import { Button } from '../../components/ui/Button';
 
 export const ExportActions: FC = () => {
@@ -41,6 +42,7 @@ export const ExportActions: FC = () => {
       await api.renderPreview(selectedFile.id, exportSettings, true);
     } catch (err) {
       console.error('Failed to trigger preview:', err);
+      showToast(errorMessage(err));
     }
   };
 
@@ -109,7 +111,9 @@ export const ExportActions: FC = () => {
         for (const j of queuedJobs) {
           upsertJob(j);
         }
-        showToast(`Queued ${queuedJobs.length} export jobs`, {
+        const skipped = activeFileIds.length * activeProfileIds.length - queuedJobs.length;
+        const skippedText = skipped > 0 ? `, skipped ${skipped}` : '';
+        showToast(`Queued ${queuedJobs.length} export jobs${skippedText}`, {
           label: S.toast.view,
           onClick: () => setScreen('queue'),
         });
@@ -123,6 +127,7 @@ export const ExportActions: FC = () => {
       }
     } catch (err) {
       console.error('Failed to enqueue export:', err);
+      showToast(errorMessage(err));
     } finally {
       setIsExporting(false);
     }

@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { useStore } from '../store';
+import { errorMessage } from '../lib/errors';
 import { api, isFixturesMode } from '../lib/tauri';
 import type { FileEntry } from '../types/FileEntry';
 import type { ToolsStatus } from '../types/ToolsStatus';
@@ -122,6 +123,7 @@ export function useTauriEvents() {
 
         unlistenPreviewFailed = await listen<{ file_id: string; error: unknown }>('preview://failed', (event) => {
           setPreviewProgress(event.payload.file_id, null);
+          useStore.getState().showToast(errorMessage(event.payload.error));
         });
 
         unlistenSettingsChanged = await listen<SettingsState>('settings://changed', (event) => {

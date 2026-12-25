@@ -33,7 +33,7 @@ export const api = {
   setFfmpegDir: (dir: string) => invoke<ToolsStatus>('set_ffmpeg_dir', { dir }),
 
   addFiles: (paths: string[]) => invoke<FileEntry[]>('add_files', { paths }),
-  removeFile: (id: string) => invoke<void>('remove_file', { id }),
+  removeFile: (id: string) => invoke<void>('remove_file', { fileId: id }),
   listFiles: () => invoke<FileEntry[]>('list_files'),
 
   listProfiles: () => invoke<ProfileSummary[]>('list_profiles'),

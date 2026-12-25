@@ -302,6 +302,7 @@ pub async fn add_files(
 
 #[tauri::command]
 pub async fn remove_file(
+    app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
     file_id: String,
 ) -> Result<(), AppError> {
@@ -309,6 +310,7 @@ pub async fn remove_file(
     state.preview_hashes.write().await.remove(&file_id);
     let mut cache = state.compat_cache.write().await;
     cache.retain(|(f_id, _), _| f_id != &file_id);
+    let _ = app.emit("files://removed", &file_id);
     Ok(())
 }
 
@@ -701,6 +703,7 @@ pub async fn enqueue_batch_export(
     };
 
     let mut jobs = Vec::new();
+    let mut last_error = None;
     let app_settings = state.settings.read().await.clone();
     let reg = state.profiles.read().await;
     let preview_hashes = state.preview_hashes.read().await;
@@ -715,7 +718,7 @@ pub async fn enqueue_batch_export(
         for profile_id in &profile_ids {
             let mut s = settings.clone();
             s.profile_id = profile_id.clone();
-            if let Ok(j) = state
+            match state
                 .jobs
                 .enqueue_with_tools(
                     &file,
@@ -727,12 +730,16 @@ pub async fn enqueue_batch_export(
                 )
                 .await
             {
-                jobs.push(j);
+                Ok(j) => jobs.push(j),
+                Err(e) => last_error = Some(e),
             }
         }
     }
 
-    Ok(jobs)
+    match last_error {
+        Some(e) if jobs.is_empty() => Err(e),
+        _ => Ok(jobs),
+    }
 }
 
 #[tauri::command]
@@ -1327,6 +1334,20 @@ pub async fn scan_task(app: tauri::AppHandle, state: AppState, file_id: String) 
 
     drop(permit);
 
+    if !matches!(scan_res, Ok(Ok(_))) {
+        // A failed scan must not leave the file stuck on "Scanning".
+        tracing::warn!(
+            "Quality scan failed for {file_id}: {:?}",
+            scan_res.as_ref().map(|r| r.as_ref().err())
+        );
+        if let Some(mut f) = state.files.get_file(&file_id).await {
+            f.state = FileState::Ready;
+            state.files.update_file(f.clone()).await;
+            let _ = app.emit("files://state_changed", &f);
+            let _ = app.emit("file://updated", &f);
+        }
+    }
+
     if let Ok(Ok(report)) = scan_res {
         let mut final_file = match state.files.get_file(&file_id).await {
             Some(f) => f,
@@ -1357,6 +1378,7 @@ pub async fn scan_task(app: tauri::AppHandle, state: AppState, file_id: String) 
             let reg = state.profiles.read().await;
             let mut summaries = Vec::new();
             let mut cache = state.compat_cache.write().await;
+            cache.retain(|(f_id, _), _| f_id != &file_id);
 
             for summ in reg.list_summaries() {
                 if !summ.enabled {

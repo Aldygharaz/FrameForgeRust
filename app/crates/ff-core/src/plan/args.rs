@@ -98,7 +98,6 @@ pub fn build_ffmpeg_args(
                         tmp_dir,
                         megabytes,
                         media,
-                        profile,
                         settings,
                         decision,
                         filter_graph,
@@ -123,14 +122,6 @@ pub fn build_ffmpeg_args(
 
             // Filter mapping
             match filter_graph {
-                FilterGraph::Complex(graph) => {
-                    pass.push("-filter_complex".into());
-                    pass.push(graph.clone());
-                    pass.push("-map".into());
-                    pass.push("[v]".into());
-                    pass.push("-map".into());
-                    pass.push("0:a:0?".into());
-                }
                 FilterGraph::Vf(vf) => {
                     pass.push("-map".into());
                     pass.push("0:v:0".into());
@@ -157,12 +148,7 @@ pub fn build_ffmpeg_args(
 
             // CFR mode
             if settings.force_cfr {
-                let fps = media
-                    .video
-                    .as_ref()
-                    .and_then(|v| v.fps_nominal.as_ref().or(v.fps_avg.as_ref()))
-                    .map(|r| r.num as f64 / r.den as f64)
-                    .unwrap_or(30.0);
+                let fps = source_fps(media);
                 pass.push("-fps_mode".into());
                 pass.push("cfr".into());
                 pass.push("-r".into());
@@ -288,8 +274,6 @@ fn append_encoder_args(pass: &mut Vec<String>, settings: &ExportSettings, profil
                     cq.to_string(),
                     "-b:v".into(),
                     "0".into(),
-                    "-profile:v".into(),
-                    "high".into(),
                     "-pix_fmt".into(),
                     "yuv420p".into(),
                 ]);
@@ -310,8 +294,6 @@ fn append_encoder_args(pass: &mut Vec<String>, settings: &ExportSettings, profil
                     "qvbr".into(),
                     "-qvbr_quality_level".into(),
                     q.to_string(),
-                    "-profile:v".into(),
-                    "high".into(),
                     "-pix_fmt".into(),
                     "yuv420p".into(),
                 ]);
@@ -330,14 +312,19 @@ fn append_encoder_args(pass: &mut Vec<String>, settings: &ExportSettings, profil
                     "slower".into(),
                     "-global_quality".into(),
                     q.to_string(),
-                    "-profile:v".into(),
-                    "high".into(),
                     "-pix_fmt".into(),
                     "nv12".into(),
                 ]);
             } else {
                 // Generic fallback
                 pass.extend(["-c:v".into(), name.clone()]);
+            }
+
+            // "high" is an H.264 profile; HEVC and AV1 encoders reject it.
+            if name.starts_with("h264_") {
+                pass.extend(["-profile:v".into(), "high".into()]);
+            } else if name.starts_with("hevc_") {
+                pass.extend(["-tag:v".into(), "hvc1".into()]);
             }
         }
     }
@@ -375,8 +362,7 @@ fn build_two_pass_args(
     tmp_dir: &Path,
     target_mb: u32,
     media: &MediaInfo,
-    _profile: &ProfileFile,
-    _settings: &ExportSettings,
+    settings: &ExportSettings,
     decision: &Decision,
     filter_graph: &FilterGraph,
     thread_limit: u16,
@@ -394,31 +380,59 @@ fn build_two_pass_args(
 
     let passlog = tmp_dir.join("pass2").to_string_lossy().to_string();
 
-    let mut pass1 = vec![
-        "-hide_banner".into(),
-        "-nostdin".into(),
-        "-loglevel".into(),
-        "error".into(),
-        "-progress".into(),
-        "pipe:1".into(),
-        "-nostats".into(),
-        "-y".into(),
-        "-i".into(),
-        input_str.to_string(),
-    ];
+    let mut video: Vec<String> = Vec::new();
     if let FilterGraph::Vf(vf) = filter_graph {
-        pass1.push("-vf".into());
-        pass1.push(vf.clone());
+        video.extend(["-vf".into(), vf.clone()]);
     }
     if thread_limit > 0 {
-        pass1.push("-threads".into());
-        pass1.push(thread_limit.to_string());
+        video.extend(["-threads".into(), thread_limit.to_string()]);
     }
-    pass1.extend([
+    let encoder = match settings.video_codec {
+        VideoCodecChoice::H264 => "libx264",
+        VideoCodecChoice::Hevc => "libx265",
+        VideoCodecChoice::Av1 => "libsvtav1",
+    };
+    video.extend([
         "-c:v".into(),
-        "libx264".into(),
+        encoder.into(),
         "-b:v".into(),
         format!("{vbr_kbps}k"),
+        "-pix_fmt".into(),
+        "yuv420p".into(),
+    ]);
+    if settings.video_codec == VideoCodecChoice::Hevc {
+        video.extend(["-tag:v".into(), "hvc1".into()]);
+    }
+    if settings.force_cfr {
+        let fps = source_fps(media);
+        video.extend([
+            "-fps_mode".into(),
+            "cfr".into(),
+            "-r".into(),
+            format!("{fps:.2}"),
+        ]);
+    }
+
+    let start: Vec<String> = [
+        "-hide_banner",
+        "-nostdin",
+        "-loglevel",
+        "error",
+        "-progress",
+        "pipe:1",
+        "-nostats",
+        "-y",
+        "-i",
+        input_str,
+        "-map",
+        "0:v:0",
+    ]
+    .map(String::from)
+    .to_vec();
+
+    let mut pass1 = start.clone();
+    pass1.extend(video.clone());
+    pass1.extend([
         "-pass".into(),
         "1".into(),
         "-passlogfile".into(),
@@ -429,39 +443,37 @@ fn build_two_pass_args(
         "-".into(),
     ]);
 
-    let mut pass2 = vec![
-        "-hide_banner".into(),
-        "-nostdin".into(),
-        "-loglevel".into(),
-        "error".into(),
-        "-progress".into(),
-        "pipe:1".into(),
-        "-nostats".into(),
-        "-y".into(),
-        "-i".into(),
-        input_str.to_string(),
-    ];
-    if let FilterGraph::Vf(vf) = filter_graph {
-        pass2.push("-vf".into());
-        pass2.push(vf.clone());
-    }
-    if thread_limit > 0 {
-        pass2.push("-threads".into());
-        pass2.push(thread_limit.to_string());
-    }
+    let mut pass2 = start;
+    pass2.extend(["-map".into(), "0:a:0?".into()]);
+    pass2.extend(video);
     pass2.extend([
-        "-c:v".into(),
-        "libx264".into(),
-        "-b:v".into(),
-        format!("{vbr_kbps}k"),
         "-pass".into(),
         "2".into(),
         "-passlogfile".into(),
         passlog,
-        "-c:a".into(),
-        "aac".into(),
-        "-b:a".into(),
-        format!("{}k", decision.audio_bitrate_kbps),
+        "-colorspace".into(),
+        "bt709".into(),
+        "-color_primaries".into(),
+        "bt709".into(),
+        "-color_trc".into(),
+        "bt709".into(),
+        "-color_range".into(),
+        "tv".into(),
+    ]);
+    if decision.audio_copy {
+        pass2.extend(["-c:a".into(), "copy".into()]);
+    } else if !media.audio.is_empty() {
+        pass2.extend([
+            "-c:a".into(),
+            "aac".into(),
+            "-b:a".into(),
+            format!("{}k", decision.audio_bitrate_kbps),
+        ]);
+        if let Some(ar) = decision.audio_sample_rate {
+            pass2.extend(["-ar".into(), ar.to_string()]);
+        }
+    }
+    pass2.extend([
         "-movflags".into(),
         "+faststart".into(),
         "-f".into(),
@@ -470,4 +482,48 @@ fn build_two_pass_args(
     ]);
 
     vec![pass1, pass2]
+}
+
+fn source_fps(media: &MediaInfo) -> f64 {
+    media
+        .video
+        .as_ref()
+        .and_then(|v| v.fps_nominal.as_ref().or(v.fps_avg.as_ref()))
+        .map(|r| r.num as f64 / r.den as f64)
+        .unwrap_or(30.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn h264_profile_only_goes_to_h264_encoders() {
+        let registry = crate::profiles::ProfileRegistry::new();
+        let profile = registry.get_profile("tiktok-vertical").unwrap();
+        for (name, is_h264) in [
+            ("h264_nvenc", true),
+            ("hevc_nvenc", false),
+            ("av1_amf", false),
+        ] {
+            let settings = ExportSettings {
+                profile_id: "tiktok-vertical".into(),
+                action: crate::types::Action::Optimize,
+                canvas: crate::types::Canvas::Keep,
+                fit: crate::types::Fit::Fit,
+                enhance: None,
+                quality: QualityMode::Balanced,
+                video_codec: VideoCodecChoice::H264,
+                force_cfr: false,
+                deinterlace: None,
+                audio: crate::types::AudioChoice::Auto,
+                output_dir: None,
+                encoder: EncoderChoice::Named { name: name.into() },
+                resolution: crate::types::ResolutionChoice::Auto,
+            };
+            let mut args = Vec::new();
+            append_encoder_args(&mut args, &settings, profile);
+            assert_eq!(args.iter().any(|a| a == "high"), is_h264, "{name}");
+        }
+    }
 }

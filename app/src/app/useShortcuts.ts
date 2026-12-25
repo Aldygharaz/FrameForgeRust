@@ -2,6 +2,7 @@ import { useEffect, useCallback } from 'react';
 import { open } from '@tauri-apps/plugin-dialog';
 import { useStore, type Screen } from '../store';
 import { api } from '../lib/tauri';
+import { errorMessage } from '../lib/errors';
 
 export async function openVideoPicker() {
   try {
@@ -23,6 +24,7 @@ export async function openVideoPicker() {
     }
   } catch (err) {
     console.error('Failed to open file picker:', err);
+    useStore.getState().showToast(errorMessage(err));
   }
 }
 

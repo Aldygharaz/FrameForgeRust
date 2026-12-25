@@ -658,98 +658,120 @@ impl JobManager {
 
         let start_time = Instant::now();
         let duration = source_media.duration_s.unwrap_or(10.0);
-        let total_passes = built.passes.len();
+        let mut passes = &built.passes;
+        let mut fell_back_to_cpu = false;
 
         let mut last_emit = Instant::now();
         let mut ema_speed: Option<f32> = None;
 
-        for (pass_idx, pass_args) in built.passes.iter().enumerate() {
-            let pass_num = pass_idx + 1;
-            let jobs_tick = jobs.clone();
-            let job_id_tick = job_id.to_string();
-            let emit_tick = emit.clone();
+        'attempt: loop {
+            let total_passes = passes.len();
+            for (pass_idx, pass_args) in passes.iter().enumerate() {
+                let pass_num = pass_idx + 1;
+                let jobs_tick = jobs.clone();
+                let job_id_tick = job_id.to_string();
+                let emit_tick = emit.clone();
 
-            let res = run_streaming(
-                ffmpeg,
-                pass_args,
-                cancel_token.clone(),
-                |tick: ProgressTick| {
-                    let now = Instant::now();
-                    if now.duration_since(last_emit).as_millis() < 250 && !tick.ended {
+                let res = run_streaming(
+                    ffmpeg,
+                    pass_args,
+                    cancel_token.clone(),
+                    |tick: ProgressTick| {
+                        let now = Instant::now();
+                        if now.duration_since(last_emit).as_millis() < 250 && !tick.ended {
+                            return;
+                        }
+                        last_emit = now;
+
+                        let raw_p = if duration > 0.0 {
+                            (tick.out_time_s / duration).clamp(0.0, 0.999) as f32
+                        } else {
+                            0.5
+                        };
+
+                        let p = if total_passes > 1 {
+                            if pass_num == 1 {
+                                raw_p * 0.5
+                            } else {
+                                0.5 + raw_p * 0.5
+                            }
+                        } else {
+                            raw_p
+                        };
+
+                        if let Some(s) = tick.speed {
+                            ema_speed = Some(match ema_speed {
+                                Some(prev) => 0.3 * s + 0.7 * prev,
+                                None => s,
+                            });
+                        }
+
+                        let elapsed = start_time.elapsed().as_secs();
+                        let eta_s = if elapsed >= 3 && ema_speed.unwrap_or(0.0) > 0.05 {
+                            let remaining_s = (duration - tick.out_time_s).max(0.0);
+                            Some((remaining_s / ema_speed.unwrap() as f64).round() as u32)
+                        } else {
+                            None
+                        };
+
+                        let jobs_inner = jobs_tick.clone();
+                        let id_inner = job_id_tick.clone();
+                        let emit_inner = emit_tick.clone();
+
+                        // Update job asynchronously without blocking tick thread
+                        tokio::spawn(async move {
+                            let mut guard = jobs_inner.write().await;
+                            if let Some(j) = guard.get_mut(&id_inner) {
+                                j.progress = Some(p);
+                                j.speed = ema_speed;
+                                j.eta_s = eta_s;
+                                emit_inner(j);
+                            }
+                        });
+                    },
+                )
+                .await;
+
+                match res {
+                    Ok(()) => {}
+                    Err(RunError::Cancelled) => {
+                        let _ = std::fs::remove_file(&part_output);
+                        let _ = std::fs::remove_dir_all(&temp_job_dir);
+                        let mut guard = jobs.write().await;
+                        if let Some(j) = guard.get_mut(job_id) {
+                            let _ = transition(j, JobState::Cancelled);
+                            j.stage_line = "Cancelled".into();
+                            j.finished_at = Some(chrono_rfc3339_now());
+                            emit(j);
+                        }
                         return;
                     }
-                    last_emit = now;
-
-                    let raw_p = if duration > 0.0 {
-                        (tick.out_time_s / duration).clamp(0.0, 0.999) as f32
-                    } else {
-                        0.5
-                    };
-
-                    let p = if total_passes > 1 {
-                        if pass_num == 1 {
-                            raw_p * 0.5
-                        } else {
-                            0.5 + raw_p * 0.5
+                    Err(RunError::Failed { app_error, .. }) => {
+                        let _ = std::fs::remove_file(&part_output);
+                        // A GPU encoder that fails gets one retry on the CPU.
+                        let drive_problem = matches!(
+                            app_error.code,
+                            ErrorCode::DiskFull | ErrorCode::PermissionDenied
+                        );
+                        if let Some(cpu) = built.cpu_fallback.as_ref() {
+                            if !fell_back_to_cpu && !drive_problem {
+                                tracing::warn!("GPU encoder failed, retrying on CPU: {app_error}");
+                                passes = cpu;
+                                fell_back_to_cpu = true;
+                                if let Some(j) = jobs.write().await.get_mut(job_id) {
+                                    j.stage_line = "Encoding · CPU fallback".into();
+                                    emit(j);
+                                }
+                                continue 'attempt;
+                            }
                         }
-                    } else {
-                        raw_p
-                    };
-
-                    if let Some(s) = tick.speed {
-                        ema_speed = Some(match ema_speed {
-                            Some(prev) => 0.3 * s + 0.7 * prev,
-                            None => s,
-                        });
+                        let _ = std::fs::remove_dir_all(&temp_job_dir);
+                        Self::fail_job(job_id, jobs, app_error, emit).await;
+                        return;
                     }
-
-                    let elapsed = start_time.elapsed().as_secs();
-                    let eta_s = if elapsed >= 3 && ema_speed.unwrap_or(0.0) > 0.05 {
-                        let remaining_s = (duration - tick.out_time_s).max(0.0);
-                        Some((remaining_s / ema_speed.unwrap() as f64).round() as u32)
-                    } else {
-                        None
-                    };
-
-                    let jobs_inner = jobs_tick.clone();
-                    let id_inner = job_id_tick.clone();
-                    let emit_inner = emit_tick.clone();
-
-                    // Update job asynchronously without blocking tick thread
-                    tokio::spawn(async move {
-                        let mut guard = jobs_inner.write().await;
-                        if let Some(j) = guard.get_mut(&id_inner) {
-                            j.progress = Some(p);
-                            j.speed = ema_speed;
-                            j.eta_s = eta_s;
-                            emit_inner(j);
-                        }
-                    });
-                },
-            )
-            .await;
-
-            match res {
-                Ok(()) => {}
-                Err(RunError::Cancelled) => {
-                    let _ = std::fs::remove_file(&part_output);
-                    let _ = std::fs::remove_dir_all(&temp_job_dir);
-                    let mut guard = jobs.write().await;
-                    if let Some(j) = guard.get_mut(job_id) {
-                        let _ = transition(j, JobState::Cancelled);
-                        j.stage_line = "Cancelled".into();
-                        j.finished_at = Some(chrono_rfc3339_now());
-                        emit(j);
-                    }
-                    return;
-                }
-                Err(RunError::Failed { app_error, .. }) => {
-                    let _ = std::fs::remove_file(&part_output);
-                    let _ = std::fs::remove_dir_all(&temp_job_dir);
-                    Self::fail_job(job_id, jobs, app_error, emit).await;
-                    return;
                 }
             }
+            break;
         }
 
         // 3. Validating
@@ -786,7 +808,7 @@ impl JobManager {
             &built.expected,
             &source_media,
             encoder_str,
-            false,
+            fell_back_to_cpu,
             vec![],
         )
         .await;

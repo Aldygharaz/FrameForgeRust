@@ -50,6 +50,8 @@ pub struct Expected {
 pub struct BuiltPlan {
     pub summary: PlanSummary,
     pub passes: Vec<Vec<String>>,
+    /// Set when `passes` uses a GPU encoder: the same export on the CPU.
+    pub cpu_fallback: Option<Vec<Vec<String>>>,
     pub expected: Expected,
 }
 
@@ -185,16 +187,27 @@ pub fn build_plan(
         }
     }
 
-    // Verify named encoder
+    // Verify named encoder. It must produce the chosen codec (same GPU vendor) and pass its test.
     if let crate::types::EncoderChoice::Named { ref name } = effective_settings.encoder {
+        let codec = match settings.video_codec {
+            VideoCodecChoice::H264 => "h264",
+            VideoCodecChoice::Hevc => "hevc",
+            VideoCodecChoice::Av1 => "av1",
+        };
+        let wanted = match name.rsplit_once('_') {
+            Some((_, vendor)) => format!("{codec}_{vendor}"),
+            None => name.clone(),
+        };
         let is_passed = tools
             .encoders
             .iter()
-            .any(|e| e.name == *name && e.smoke_test == crate::types::SmokeTest::Passed);
-        if !is_passed {
-            warnings.push(format!("{name} isn't available, using the CPU."));
-            effective_settings.encoder = crate::types::EncoderChoice::Cpu;
-        }
+            .any(|e| e.name == wanted && e.smoke_test == crate::types::SmokeTest::Passed);
+        effective_settings.encoder = if is_passed {
+            crate::types::EncoderChoice::Named { name: wanted }
+        } else {
+            warnings.push(format!("{wanted} isn't available, using the CPU."));
+            crate::types::EncoderChoice::Cpu
+        };
     }
 
     // 4. Output path & name (A10.6)
@@ -249,6 +262,25 @@ pub fn build_plan(
         ctx.temp_jobs_dir,
         thread_limit,
     );
+    let uses_gpu = matches!(
+        effective_settings.encoder,
+        crate::types::EncoderChoice::Named { .. }
+    ) && !dec.video_copy;
+    let cpu_fallback = uses_gpu.then(|| {
+        let mut cpu = effective_settings.clone();
+        cpu.encoder = crate::types::EncoderChoice::Cpu;
+        args::build_ffmpeg_args(
+            source_path,
+            &output_part_path,
+            media,
+            profile,
+            &cpu,
+            &dec,
+            &filter_graph,
+            ctx.temp_jobs_dir,
+            thread_limit,
+        )
+    });
 
     // 6. Bullets (A10.5)
     let bullets = bullets::generate_bullets(
@@ -347,6 +379,7 @@ pub fn build_plan(
     Ok(BuiltPlan {
         summary,
         passes,
+        cpu_fallback,
         expected,
     })
 }

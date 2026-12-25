@@ -102,3 +102,11 @@ export function getErrorDisplay(err: AppError | ErrorCode | string | unknown): E
       };
   }
 }
+
+/** Short text for a toast. Tauri rejects with an AppError object. */
+export function errorMessage(err: unknown): string {
+  if (typeof err === 'object' && err !== null && 'message' in err) {
+    return String((err as { message: unknown }).message);
+  }
+  return String(err);
+}

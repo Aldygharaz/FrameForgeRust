@@ -247,6 +247,8 @@ export const useStore = create<StoreState>((set) => ({
       const defaultId = state.selectedProfileId ?? pinned[0]?.id ?? profiles[0]?.id ?? null;
       return {
         profiles,
+        // Rules may have changed; reports are fetched again when shown.
+        compat: {},
         selectedProfileId: defaultId,
         selectedProfileIds: defaultId ? [defaultId] : [],
         exportSettings: {
@@ -298,6 +300,10 @@ export const useStore = create<StoreState>((set) => ({
   setCompatAll: (fileId, summaries) =>
     set((state) => ({
       compatAll: { ...state.compatAll, [fileId]: summaries },
+      // New results: drop this file's cached reports so they are fetched again.
+      compat: Object.fromEntries(
+        Object.entries(state.compat).filter(([key]) => !key.startsWith(`${fileId}:`))
+      ),
     })),
 
   setCompatReport: (fileId, profileId, report) =>

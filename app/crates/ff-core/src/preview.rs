@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use crate::error::{AppError, ErrorCode};
-use crate::exec::spawn_child_sync;
+use crate::exec::{map_error, spawn_child_sync};
 use crate::plan::filters::{
     build_canvas_only_filter_graph, build_filter_graph_with_findings, FilterGraph,
 };
@@ -14,6 +14,20 @@ use crate::types::{
     EstimateBasis, ExportSettings, Finding, MediaInfo, PreviewFrame, PreviewResult, SamplePoint,
     SizeEstimate, ToolPaths,
 };
+
+/// Runs FFmpeg and treats a non-zero exit code as an error.
+fn run_ffmpeg(
+    ffmpeg: &Path,
+    args: &[&str],
+    cancel: Option<Arc<AtomicBool>>,
+) -> Result<(), AppError> {
+    let out = spawn_child_sync(ffmpeg, args, cancel)?;
+    if out.status == 0 {
+        Ok(())
+    } else {
+        Err(map_error(&out.stderr))
+    }
+}
 
 /// Select 4 sample indexes for preview rendering:
 /// Those with findings first, then spread evenly across the 6 samples.
@@ -122,7 +136,7 @@ where
     );
 
     // Build CANVAS_ONLY chain
-    let canvas_graph = build_canvas_only_filter_graph(media, (tw, th), &settings.fit, false);
+    let canvas_graph = build_canvas_only_filter_graph(media, (tw, th), &settings.fit, true);
     // Build FULL chain (with enhancement and findings)
     let deinterlace = settings.deinterlace.unwrap_or(false);
     let full_graph = build_filter_graph_with_findings(
@@ -132,18 +146,16 @@ where
         deinterlace,
         settings.enhance.as_ref(),
         findings,
-        false,
+        true,
     );
 
     let canvas_vf = match &canvas_graph {
         FilterGraph::Vf(vf) => vf.clone(),
-        FilterGraph::Complex(c) => c.clone(),
         FilterGraph::None => "".to_string(),
     };
 
     let full_vf = match &full_graph {
         FilterGraph::Vf(vf) => vf.clone(),
-        FilterGraph::Complex(c) => c.clone(),
         FilterGraph::None => "".to_string(),
     };
 
@@ -201,7 +213,7 @@ where
             }
             args.extend_from_slice(&["-y", &out_str]);
 
-            let _ = spawn_child_sync(&tools.ffmpeg, &args, cancel.clone())?;
+            run_ffmpeg(&tools.ffmpeg, &args, cancel.clone())?;
         }
 
         // Render Processed (FULL_CHAIN)
@@ -239,7 +251,7 @@ where
             }
             args.extend_from_slice(&["-y", &out_str]);
 
-            let _ = spawn_child_sync(&tools.ffmpeg, &args, cancel.clone())?;
+            run_ffmpeg(&tools.ffmpeg, &args, cancel.clone())?;
         }
 
         preview_frames.push(PreviewFrame {
@@ -287,7 +299,8 @@ where
         let f_vf = if full_vf.is_empty() {
             "null".to_string()
         } else {
-            full_vf.clone()
+            // Both sides share one graph, so blur labels must differ.
+            full_vf.replace("[bg", "[r_bg").replace("[fg", "[r_fg")
         };
         let complex_filter = format!("[0:v]split[a][b];[a]{c_vf}[l];[b]{f_vf}[r];[l][r]hstack[v]");
 
@@ -323,7 +336,7 @@ where
         }
         clip_args.extend_from_slice(&["-y", &clip_str]);
 
-        if spawn_child_sync(&tools.ffmpeg, &clip_args, cancel.clone()).is_ok() {
+        if run_ffmpeg(&tools.ffmpeg, &clip_args, cancel.clone()).is_ok() {
             clip_path = Some(clip_str);
         }
 
@@ -353,7 +366,7 @@ where
             &est_str,
         ]);
 
-        if spawn_child_sync(&tools.ffmpeg, &est_args, cancel).is_ok() {
+        if run_ffmpeg(&tools.ffmpeg, &est_args, cancel).is_ok() {
             if let Ok(meta) = std::fs::metadata(&est_file) {
                 let clip_bytes = meta.len();
                 let dur = media.duration_s.unwrap_or(3.0).max(1.0);

@@ -41,15 +41,25 @@ impl FileRegistry {
 
         let mut added = Vec::new();
 
-        for raw_path in paths {
-            if entries_guard.len() >= MAX_FILES_LIMIT {
-                return Err(AppError::new(
-                    ErrorCode::InvalidSettings,
-                    "Up to 100 videos at a time.",
-                    Some("Registry limit of 100 files reached.".to_string()),
-                ));
-            }
+        // Check the limit before adding anything, so no entry is left unprobed.
+        let new_count = paths
+            .iter()
+            .filter(|p| {
+                let canon = std::fs::canonicalize(p)
+                    .map(|c| c.to_string_lossy().to_string())
+                    .unwrap_or_else(|_| p.to_string());
+                !entries_guard.iter().any(|e| e.path == canon)
+            })
+            .count();
+        if entries_guard.len() + new_count > MAX_FILES_LIMIT {
+            return Err(AppError::new(
+                ErrorCode::InvalidSettings,
+                "Up to 100 videos at a time.",
+                Some("Registry limit of 100 files reached.".to_string()),
+            ));
+        }
 
+        for raw_path in paths {
             let path_obj = Path::new(raw_path);
             let canon = match std::fs::canonicalize(path_obj) {
                 Ok(c) => c,
@@ -353,6 +363,7 @@ mod tests {
         let res = reg.add_paths(&paths).await;
         assert!(res.is_err());
         assert_eq!(res.unwrap_err().code, ErrorCode::InvalidSettings);
+        assert!(reg.list_files().await.is_empty(), "nothing half-added");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

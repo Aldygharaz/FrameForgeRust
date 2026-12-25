@@ -1,12 +1,11 @@
 use crate::types::{
-    DenoiseKind, EnhancePreset, EnhanceSettings, Finding, Fit, MediaInfo, Strength,
+    DenoiseKind, DynamicRange, EnhancePreset, EnhanceSettings, Finding, Fit, MediaInfo, Strength,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FilterGraph {
     None,
     Vf(String),
-    Complex(String),
 }
 
 pub fn build_canvas_only_filter_graph(
@@ -57,17 +56,6 @@ pub fn build_filter_graph_with_findings(
     let dims_differ = (src_dw, src_dh) != (tw, th);
 
     let sar_non_square = video.sar.as_ref().map(|s| s.num != s.den).unwrap_or(false);
-
-    // If blur is chosen and shape differs, we must use -filter_complex
-    if *fit == Fit::Blur && shape_differs {
-        let complex = format!(
-            "[0:v]split=2[bgsrc][fgsrc];\
-            [bgsrc]scale={tw}:{th}:force_original_aspect_ratio=increase,crop={tw}:{th},scale=iw/4:-2,gblur=sigma=12,scale={tw}:{th},eq=brightness=-0.05[bg];\
-            [fgsrc]scale={tw}:{th}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos[fg];\
-            [bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1[v]"
-        );
-        return FilterGraph::Complex(complex);
-    }
 
     let mut filters: Vec<String> = Vec::new();
 
@@ -132,10 +120,31 @@ pub fn build_filter_graph_with_findings(
                     "scale={tw}:{th}:force_original_aspect_ratio=increase:force_divisible_by=2:flags=lanczos,crop={tw}:{th},setsar=1"
                 ));
             }
-            Fit::Blur => unreachable!(), // Handled above via FilterGraph::Complex
+            // A simple graph (one input, one output), so it can sit between other filters.
+            Fit::Blur => {
+                filters.push(format!(
+                    "split=2[bgsrc][fgsrc];\
+                    [bgsrc]scale={tw}:{th}:force_original_aspect_ratio=increase,crop={tw}:{th},scale=iw/4:-2,gblur=sigma=12,scale={tw}:{th},eq=brightness=-0.05[bg];\
+                    [fgsrc]scale={tw}:{th}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos[fg];\
+                    [bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1"
+                ));
+            }
         }
     } else if dims_differ {
         filters.push(format!("scale={tw}:{th}:flags=lanczos"));
+    }
+
+    // HDR to SDR tone mapping. HDR sources are BT.2020; the transfer tells PQ from HLG.
+    if color_convert && matches!(video.dynamic_range, DynamicRange::Hdr10 | DynamicRange::Hlg) {
+        let transfer = if video.dynamic_range == DynamicRange::Hlg {
+            "arib-std-b67"
+        } else {
+            "smpte2084"
+        };
+        filters.push(format!(
+            "zscale=tin={transfer}:min=bt2020nc:pin=bt2020:t=linear:npl=100,format=gbrpf32le,\
+            zscale=p=bt709,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p"
+        ));
     }
 
     // 6. Sharpen
@@ -183,7 +192,7 @@ pub fn build_filter_graph_with_findings(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::{DynamicRange, Rational, Scan, VideoInfo};
+    use crate::types::{Rational, Scan, VideoInfo};
 
     fn make_video(dw: u32, dh: u32) -> VideoInfo {
         VideoInfo {
@@ -213,6 +222,31 @@ mod tests {
             color_space: None,
             dynamic_range: DynamicRange::Sdr,
             rotation: 0,
+        }
+    }
+
+    #[test]
+    fn blur_keeps_enhance_and_tonemaps_hdr() {
+        let m = MediaInfo {
+            video: Some(VideoInfo {
+                dynamic_range: DynamicRange::Hdr10,
+                ..make_video(1920, 1080)
+            }),
+            ..Default::default()
+        };
+        let enh = EnhanceSettings {
+            preset: EnhancePreset::CleanUp,
+            strength: Strength::Low,
+            deblock: false,
+            denoise: None,
+            sharpen: true,
+        };
+        let g = build_filter_graph(&m, (1080, 1920), &Fit::Blur, true, Some(&enh), true);
+        let FilterGraph::Vf(chain) = g else {
+            panic!("expected a filter chain");
+        };
+        for part in ["bwdif", "hqdn3d", "split=2", "tonemap=", "cas="] {
+            assert!(chain.contains(part), "missing {part}: {chain}");
         }
     }
 

@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { api } from '../lib/tauri';
+import { useStore } from '../store';
+import { errorMessage } from '../lib/errors';
 
 export function useDragDrop() {
   const [isDragging, setIsDragging] = useState(false);
@@ -20,6 +22,7 @@ export function useDragDrop() {
             if (paths && paths.length > 0) {
               api.addFiles(paths).catch((err) => {
                 console.error('Failed to add dropped files:', err);
+                useStore.getState().showToast(errorMessage(err));
               });
             }
           } else {
