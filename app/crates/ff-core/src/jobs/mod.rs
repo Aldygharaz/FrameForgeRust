@@ -359,6 +359,14 @@ impl JobManager {
         let cur_settings = self.get_app_settings();
         let effective_settings = app_settings.unwrap_or(&cur_settings);
 
+        // Leftovers of an export that was cut off would block the output name.
+        let out_dir = settings
+            .output_dir
+            .as_deref()
+            .filter(|d| !d.trim().is_empty())
+            .unwrap_or(&effective_settings.output_dir);
+        remove_stale_parts(Path::new(out_dir), &reserved_paths);
+
         let plan_ctx = PlanCtx {
             reserved_paths: &reserved_paths,
             preview_hash,
@@ -608,6 +616,11 @@ impl JobManager {
 
         let final_output = PathBuf::from(&built.summary.output_path);
         let part_output = final_output.with_extension("mp4.ffpart");
+        // The output folder may be new or may have been deleted since it was chosen.
+        // If it can't be made, FFmpeg reports why.
+        if let Some(dir) = final_output.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
 
         let tools = ToolsStatus {
             ffmpeg: Some(crate::types::ToolInfo {
@@ -813,6 +826,20 @@ impl JobManager {
         )
         .await;
 
+        // Cancel pressed while the output was being checked: keep nothing.
+        if cancel_token.is_cancelled() {
+            let _ = std::fs::remove_file(&part_output);
+            let _ = std::fs::remove_dir_all(&temp_job_dir);
+            let mut guard = jobs.write().await;
+            if let Some(j) = guard.get_mut(job_id) {
+                let _ = transition(j, JobState::Cancelled);
+                j.stage_line = "Cancelled".into();
+                j.finished_at = Some(chrono_rfc3339_now());
+                emit(j);
+            }
+            return;
+        }
+
         match val_res {
             Ok(mut report) => {
                 // Only overwrite an existing file when replace_existing is enabled (E6)
@@ -909,6 +936,7 @@ pub fn transition(job: &mut Job, to: JobState) -> Result<(), AppError> {
         (JobState::Encoding, JobState::Preparing) => true, // HW fallback
         (JobState::Encoding, JobState::Failed) => true,
         (JobState::Encoding, JobState::Cancelled) => true,
+        (JobState::Validating, JobState::Cancelled) => true,
         (JobState::Validating, JobState::Done) => true,
         (JobState::Validating, JobState::DoneWithWarnings) => true,
         (JobState::Validating, JobState::Failed) => true,
@@ -925,6 +953,20 @@ pub fn transition(job: &mut Job, to: JobState) -> Result<(), AppError> {
 
     job.state = to;
     Ok(())
+}
+
+/// Deletes `*.mp4.ffpart` files that no export here owns. One still being written
+/// by another process is locked on Windows, so deleting it just fails.
+fn remove_stale_parts(out_dir: &Path, reserved: &HashSet<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(out_dir) else {
+        return;
+    };
+    for path in entries.flatten().map(|e| e.path()) {
+        let is_part = path.to_string_lossy().ends_with(".mp4.ffpart");
+        if is_part && !reserved.contains(&path.with_extension("")) {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
 }
 
 fn chrono_rfc3339_now() -> String {
@@ -992,6 +1034,20 @@ mod tests {
             report: None,
             error: None,
         }
+    }
+
+    #[test]
+    fn stale_parts_are_removed_but_active_ones_stay() {
+        let dir = std::env::temp_dir().join(format!("ff_parts_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["old.mp4.ffpart", "busy.mp4.ffpart", "done.mp4"] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        remove_stale_parts(&dir, &HashSet::from([dir.join("busy.mp4")]));
+        assert!(!dir.join("old.mp4.ffpart").exists());
+        assert!(dir.join("busy.mp4.ffpart").exists());
+        assert!(dir.join("done.mp4").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -31,7 +31,7 @@ pub async fn run(
         .map_err(|e| CliError::from_app_error(e, Some(file.display().to_string())))?;
 
     let export_settings = build_export_settings(&flags, ctx)?;
-    let res =
+    let (res, _) =
         run_preview_for_file(ctx, &tools, &file, &media, &profile, &export_settings, true).await?;
 
     if json {

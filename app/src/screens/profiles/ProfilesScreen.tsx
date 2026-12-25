@@ -260,7 +260,7 @@ export const ProfilesScreen: FC = () => {
                 }}
                 className={`flex flex-col gap-[6px] p-[10px_12px] rounded-[10px] border cursor-pointer select-none transition-colors ${
                   isSelected
-                    ? 'bg-[#1C1F24] border-[#3A3F47]'
+                    ? 'bg-seg-on border-line'
                     : 'bg-transparent border-transparent hover:bg-raised'
                 }`}
               >

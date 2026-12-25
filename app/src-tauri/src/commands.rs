@@ -1132,16 +1132,17 @@ async fn probe_task(app: tauri::AppHandle, state: AppState, file_id: String, fil
         }
     }
 
+    // Files can arrive before the startup detection has finished; wait for it
+    // (or run it) instead of failing them with "FFmpeg is needed first".
     let tools = {
-        let lock = state.tools.read().await;
-        lock.clone().unwrap_or_else(|| ToolsStatus {
-            ffmpeg: None,
-            ffprobe: None,
-            ok: false,
-            problem: None,
-            filters: Vec::new(),
-            encoders: Vec::new(),
-        })
+        let mut lock = state.tools.write().await;
+        if lock.is_none() {
+            let override_dir = state.ffmpeg_dir_override.read().await.clone();
+            let found = ff_core::tools::discover(override_dir.as_deref()).await;
+            state.jobs.set_tools(found.clone());
+            *lock = Some(found);
+        }
+        lock.clone().expect("set above")
     };
 
     let probe_res = ff_core::inspect::probe(&tools, &file_path).await;
@@ -1275,13 +1276,23 @@ pub async fn scan_task(app: tauri::AppHandle, state: AppState, file_id: String) 
 
     // 1. Calculate sample points & extract sample frames
     let (timestamps, _, _) = ff_core::compute_sample_timestamps(media.duration_s);
-    let samples = match ff_core::extract_sample_frames(
-        &tool_paths,
-        &source_path,
-        &cache_dir,
-        &source_hash,
-        &timestamps,
-    ) {
+    // FFmpeg is waited on, so keep it off the async threads.
+    let extracted = {
+        let (tools, source, cache, hash, times) = (
+            tool_paths.clone(),
+            source_path.clone(),
+            cache_dir.clone(),
+            source_hash.clone(),
+            timestamps.clone(),
+        );
+        tokio::task::spawn_blocking(move || {
+            ff_core::extract_sample_frames(&tools, &source, &cache, &hash, &times)
+        })
+        .await
+        .map_err(AppError::internal)
+        .and_then(|r| r)
+    };
+    let samples = match extracted {
         Ok(s) => {
             state.spawn_refresh_cache_size();
             s
@@ -1651,14 +1662,19 @@ pub async fn get_full_res_sample(
         .unwrap_or(file.size_bytes);
     let source_hash = ff_core::media_cache::source_cache_hash(&source_path, size_bytes);
 
-    let full_path = ff_core::extract_full_res_sample(
-        &tool_paths,
-        &source_path,
-        &cache_dir,
-        &source_hash,
-        index,
-        sample.time_s,
-    )?;
+    let time_s = sample.time_s;
+    let full_path = tokio::task::spawn_blocking(move || {
+        ff_core::extract_full_res_sample(
+            &tool_paths,
+            &source_path,
+            &cache_dir,
+            &source_hash,
+            index,
+            time_s,
+        )
+    })
+    .await
+    .map_err(AppError::internal)??;
 
     Ok(full_path.to_string_lossy().to_string())
 }

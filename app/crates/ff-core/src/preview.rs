@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use crate::error::{AppError, ErrorCode};
 use crate::exec::{map_error, spawn_child_sync};
+use crate::plan::decision::decide_stream_actions;
 use crate::plan::filters::{
     build_canvas_only_filter_graph, build_filter_graph_with_findings, FilterGraph,
 };
@@ -138,7 +139,8 @@ where
     // Build CANVAS_ONLY chain
     let canvas_graph = build_canvas_only_filter_graph(media, (tw, th), &settings.fit, true);
     // Build FULL chain (with enhancement and findings)
-    let deinterlace = settings.deinterlace.unwrap_or(false);
+    let deinterlace =
+        decide_stream_actions(media, profile, settings, (tw, th)).deinterlace_effective;
     let full_graph = build_filter_graph_with_findings(
         media,
         (tw, th),

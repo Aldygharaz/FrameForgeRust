@@ -44,7 +44,7 @@ export const DestinationList: FC<DestinationListProps> = ({ fileId }) => {
 
     if (summ.counts.action > 0) {
       return (
-        <span className="flex items-center gap-[6px] text-[12px] text-[#C7CBD1]">
+        <span className="flex items-center gap-[6px] text-[12px] text-text-muted">
           <span className="w-[6px] h-[6px] rounded-full bg-action shrink-0" />
           {S.output.required(summ.counts.action)}
         </span>
@@ -53,7 +53,7 @@ export const DestinationList: FC<DestinationListProps> = ({ fileId }) => {
 
     if (summ.counts.warning > 0) {
       return (
-        <span className="flex items-center gap-[6px] text-[12px] text-[#C7CBD1]">
+        <span className="flex items-center gap-[6px] text-[12px] text-text-muted">
           <span className="w-[6px] h-[6px] rounded-full bg-warn shrink-0" />
           {S.output.notes(summ.counts.warning)}
         </span>
@@ -61,7 +61,7 @@ export const DestinationList: FC<DestinationListProps> = ({ fileId }) => {
     }
 
     return (
-      <span className="flex items-center gap-[6px] text-[12px] text-[#C7CBD1]">
+      <span className="flex items-center gap-[6px] text-[12px] text-text-muted">
         <span className="w-[6px] h-[6px] rounded-full bg-pass shrink-0" />
         {S.output.ready}
       </span>
@@ -113,7 +113,7 @@ export const DestinationList: FC<DestinationListProps> = ({ fileId }) => {
                 {isMultiProfile && (
                   <div
                     className={`w-3.5 h-3.5 rounded-[3px] border flex items-center justify-center shrink-0 transition-colors ${
-                      isSelected ? 'bg-ivory border-ivory text-[#121212]' : 'border-line bg-transparent'
+                      isSelected ? 'bg-ivory border-ivory text-ivory-ink' : 'border-line bg-transparent'
                     }`}
                   >
                     {isSelected && (

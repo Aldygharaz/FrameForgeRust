@@ -2,7 +2,7 @@ use super::decision::Decision;
 use super::filters::FilterGraph;
 use crate::profiles::ProfileFile;
 use crate::types::{
-    EncoderChoice, ExportSettings, MediaInfo, PlanMode, QualityMode, VideoCodecChoice,
+    DynamicRange, EncoderChoice, ExportSettings, MediaInfo, PlanMode, QualityMode, VideoCodecChoice,
 };
 use std::path::Path;
 
@@ -20,6 +20,7 @@ pub fn build_ffmpeg_args(
 ) -> Vec<Vec<String>> {
     let input_str = input_path.to_string_lossy().to_string();
     let output_str = output_part_path.to_string_lossy().to_string();
+    let filter_graph = &tag_bt709(media, filter_graph);
 
     match decision.mode {
         PlanMode::Remux => {
@@ -144,7 +145,7 @@ pub fn build_ffmpeg_args(
             pass.push("-1".into());
 
             // Encoder choice and settings
-            append_encoder_args(&mut pass, settings, profile);
+            append_encoder_args(&mut pass, settings, profile, source_fps(media));
 
             // CFR mode
             if settings.force_cfr {
@@ -200,7 +201,32 @@ pub fn build_ffmpeg_args(
     }
 }
 
-fn append_encoder_args(pass: &mut Vec<String>, settings: &ExportSettings, profile: &ProfileFile) {
+/// FFmpeg takes the colour tags of the filtered frames over the `-color_*` output
+/// options, so set them on the frames. Sources tagged otherwise (and not converted
+/// by the HDR tone map) keep their own tags.
+fn tag_bt709(media: &MediaInfo, graph: &FilterGraph) -> FilterGraph {
+    let bt709 = media.video.as_ref().is_some_and(|v| {
+        matches!(v.dynamic_range, DynamicRange::Hdr10 | DynamicRange::Hlg)
+            || [&v.color_primaries, &v.color_transfer, &v.color_space]
+                .iter()
+                .all(|tag| matches!(tag.as_deref(), None | Some("bt709") | Some("unknown")))
+    });
+    if !bt709 {
+        return graph.clone();
+    }
+    const TAGS: &str = "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv";
+    match graph {
+        FilterGraph::Vf(vf) => FilterGraph::Vf(format!("{vf},{TAGS}")),
+        FilterGraph::None => FilterGraph::Vf(TAGS.into()),
+    }
+}
+
+fn append_encoder_args(
+    pass: &mut Vec<String>,
+    settings: &ExportSettings,
+    profile: &ProfileFile,
+    fps: f64,
+) {
     let (crf, preset) = match settings.quality {
         QualityMode::Balanced => (20, "medium"),
         QualityMode::High => (17, "slow"),
@@ -338,7 +364,7 @@ fn append_encoder_args(pass: &mut Vec<String>, settings: &ExportSettings, profil
     }
 
     if let Some(gop_s) = profile.encoder_hints.gop_seconds {
-        let gop_frames = (gop_s * 30.0).round() as u32;
+        let gop_frames = (gop_s * fps).round() as u32;
         pass.extend([
             "-g".into(),
             gop_frames.to_string(),
@@ -522,7 +548,7 @@ mod tests {
                 resolution: crate::types::ResolutionChoice::Auto,
             };
             let mut args = Vec::new();
-            append_encoder_args(&mut args, &settings, profile);
+            append_encoder_args(&mut args, &settings, profile, 30.0);
             assert_eq!(args.iter().any(|a| a == "high"), is_h264, "{name}");
         }
     }

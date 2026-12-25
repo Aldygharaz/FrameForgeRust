@@ -201,6 +201,33 @@ pub fn map_error(stderr: &str) -> AppError {
             "This file isn't a video.",
             Some(stderr.to_string()),
         )
+    } else if lower.contains("unknown encoder")
+        || lower.contains("encoder not found")
+        || lower.contains("cannot load nvcuda.dll")
+        || lower.contains("no nvenc capable devices")
+        || lower.contains("openencodesessionex failed")
+        || lower.contains("_amf @")
+        || lower.contains("amf failed")
+        || lower.contains("createcomponent(amf")
+        || lower.contains("mfx session")
+        || lower.contains("error applying encoder options")
+        || lower.contains("error setting option")
+        || lower.contains("error while opening encoder")
+    {
+        AppError::new(
+            ErrorCode::EncoderFailed,
+            "The encoder failed to start.",
+            Some(stderr.to_string()),
+        )
+    } else if lower.contains("no such filter")
+        || lower.contains("error linking filters")
+        || lower.contains("error initializing filter")
+    {
+        AppError::new(
+            ErrorCode::FilterUnavailable,
+            "A requested filter is not available.",
+            Some(stderr.to_string()),
+        )
     } else if lower.contains("moov atom not found")
         || lower.contains("error reading header")
         || lower.contains("end of file")
@@ -209,26 +236,6 @@ pub fn map_error(stderr: &str) -> AppError {
         AppError::new(
             ErrorCode::Unreadable,
             "This file looks damaged or incomplete.",
-            Some(stderr.to_string()),
-        )
-    } else if lower.contains("unknown encoder")
-        || lower.contains("encoder not found")
-        || lower.contains("cannot load nvcuda.dll")
-        || lower.contains("no nvenc capable devices")
-        || lower.contains("openencodesessionex failed")
-        || lower.contains("amf")
-        || lower.contains("mfx")
-        || lower.contains("error while opening encoder")
-    {
-        AppError::new(
-            ErrorCode::EncoderFailed,
-            "The encoder failed to start.",
-            Some(stderr.to_string()),
-        )
-    } else if lower.contains("no such filter") {
-        AppError::new(
-            ErrorCode::FilterUnavailable,
-            "A requested filter is not available.",
             Some(stderr.to_string()),
         )
     } else {
@@ -401,6 +408,16 @@ mod tests {
     fn test_map_error_encoder_failed() {
         let err = map_error("Unknown encoder 'libx264_fake'");
         assert_eq!(err.code, ErrorCode::EncoderFailed);
+    }
+
+    #[test]
+    fn test_map_error_names_the_real_cause() {
+        let err = map_error("Error applying encoder options: Invalid argument");
+        assert_eq!(err.code, ErrorCode::EncoderFailed);
+        let err = map_error("Error linking filters\nError : Invalid argument");
+        assert_eq!(err.code, ErrorCode::FilterUnavailable);
+        let err = map_error("C:/amf_mfx_clip.mp4: moov atom not found");
+        assert_eq!(err.code, ErrorCode::Unreadable);
     }
 
     #[test]

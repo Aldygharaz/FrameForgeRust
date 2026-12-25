@@ -129,6 +129,14 @@ pub fn build_plan(
         )
     })?;
 
+    // The screen keeps the Enhance choices when another action is picked;
+    // they only apply to Enhance.
+    let mut owned = settings.clone();
+    if owned.action != crate::types::Action::Enhance {
+        owned.enhance = None;
+    }
+    let settings = &owned;
+
     // Validate custom canvas bounds & parity (E16)
     if let crate::types::Canvas::Custom { width, height } = settings.canvas {
         if !(144..=4096).contains(&width)
@@ -158,13 +166,19 @@ pub fn build_plan(
     // 2. Stream decisions (A10.2 & A10.3 & A10.4)
     let dec = decision::decide_stream_actions(media, profile, settings, (tw, th));
 
-    // 3. Filter graph (A11)
-    let filter_graph = filters::build_filter_graph(
+    // 3. Filter graph (A11). Same findings as the preview, so both filter alike.
+    let findings = file
+        .quality
+        .as_ref()
+        .map(|q| q.findings.as_slice())
+        .unwrap_or_default();
+    let filter_graph = filters::build_filter_graph_with_findings(
         media,
         (tw, th),
         &settings.fit,
         dec.deinterlace_effective,
         settings.enhance.as_ref(),
+        findings,
         dec.color_convert_needed,
     );
 
@@ -545,6 +559,14 @@ mod tests {
         };
         let plan_matched = build_plan(&file, profile, &settings, &tools, &ctx_matching).unwrap();
         assert!(!plan_matched.summary.needs_preview);
+
+        // 4. Leftover filter choices are ignored outside Enhance
+        let optimize = ExportSettings {
+            action: Action::Optimize,
+            ..settings.clone()
+        };
+        let plan_opt = build_plan(&file, profile, &optimize, &tools, &ctx_no_preview).unwrap();
+        assert!(!plan_opt.summary.needs_preview);
     }
 
     #[test]

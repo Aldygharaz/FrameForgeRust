@@ -111,7 +111,7 @@ pub async fn probe(tools: &ToolsStatus, path: &Path) -> Result<MediaInfo, AppErr
         .map(|s| s.to_lowercase());
 
     let faststart = if let Some(ref e) = ext {
-        if ["mp4", "m4v", "mov", "3gp"].contains(&e.as_str()) {
+        if ["mp4", "m4v", "mov", "3gp", "ffpart"].contains(&e.as_str()) {
             let p = path.to_path_buf();
             tokio::task::spawn_blocking(move || mp4_faststart(&p).ok().flatten())
                 .await

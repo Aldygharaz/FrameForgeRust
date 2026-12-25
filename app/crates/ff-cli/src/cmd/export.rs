@@ -283,7 +283,13 @@ pub async fn run_preview_for_file(
     profile: &ff_core::profiles::ProfileFile,
     export_settings: &ExportSettings,
     run_scan: bool,
-) -> Result<ff_core::types::PreviewResult, CliError> {
+) -> Result<
+    (
+        ff_core::types::PreviewResult,
+        Option<ff_core::types::QualityReport>,
+    ),
+    CliError,
+> {
     let tool_paths = out::tools_to_paths(tools)
         .ok_or_else(|| CliError::tools_missing("FFmpeg or FFprobe not found."))?;
     let source_hash = ff_core::media_cache::source_cache_hash(file, media.size_bytes);
@@ -297,7 +303,7 @@ pub async fn run_preview_for_file(
     )
     .map_err(|e| CliError::from_app_error(e, Some(file.display().to_string())))?;
 
-    let findings = if run_scan {
+    let quality = if run_scan {
         let tp_c = tool_paths.clone();
         let f_c = file.to_path_buf();
         let m_c = media.clone();
@@ -308,10 +314,14 @@ pub async fn run_preview_for_file(
         .await
         .map_err(|e| CliError::from_app_error(ff_core::AppError::internal(e), None))?
         .map_err(|e| CliError::from_app_error(e, Some(file.display().to_string())))?;
-        rep.findings
+        Some(rep)
     } else {
-        Vec::new()
+        None
     };
+    let findings = quality
+        .as_ref()
+        .map(|q| q.findings.clone())
+        .unwrap_or_default();
 
     let f_c = file.to_path_buf();
     let m_c = media.clone();
@@ -321,7 +331,7 @@ pub async fn run_preview_for_file(
     let pf = ctx.settings.preview_frames;
     let tl = ctx.settings.thread_limit;
 
-    tokio::task::spawn_blocking(move || {
+    let preview = tokio::task::spawn_blocking(move || {
         ff_core::render_preview_sync(
             &tool_paths,
             &f_c,
@@ -341,7 +351,8 @@ pub async fn run_preview_for_file(
     })
     .await
     .map_err(|e| CliError::from_app_error(ff_core::AppError::internal(e), None))?
-    .map_err(|e| CliError::from_app_error(e, Some(file.display().to_string())))
+    .map_err(|e| CliError::from_app_error(e, Some(file.display().to_string())))?;
+    Ok((preview, quality))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -517,7 +528,7 @@ pub async fn run(
             }
         };
 
-        let entry = ff_core::files::make_file_entry(f, media.clone());
+        let mut entry = ff_core::files::make_file_entry(f, media.clone());
         let preview_hash = if export_settings.enhance.is_some() {
             if no_preview {
                 out::print_warning(json, quiet, "skipping preview check (--no-preview).");
@@ -529,7 +540,7 @@ pub async fn run(
                     app_settings.preview_frames,
                 ))
             } else {
-                let res =
+                let (res, quality) =
                     run_preview_for_file(ctx, &tools, f, &media, &profile, &export_settings, true)
                         .await?;
                 if !json && !quiet {
@@ -544,6 +555,8 @@ pub async fn run(
                         );
                     }
                 }
+                // Export with the same findings the preview used.
+                entry.quality = quality;
                 Some(res.settings_hash)
             }
         } else {

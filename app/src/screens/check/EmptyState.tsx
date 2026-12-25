@@ -89,7 +89,7 @@ export const EmptyState: FC<EmptyStateProps> = ({ isDragOver = false }) => {
               <button
                 type="button"
                 onClick={openVideoPicker}
-                className="h-[48px] flex items-center gap-3 px-[22px] rounded-[12px] bg-ivory text-[#121212] text-[14px] font-medium transition-colors hover:bg-ivory/90 cursor-pointer shadow-sm select-none"
+                className="h-[48px] flex items-center gap-3 px-[22px] rounded-[12px] bg-ivory text-ivory-ink text-[14px] font-medium transition-colors hover:bg-ivory/90 cursor-pointer shadow-sm select-none"
               >
                 <span>{S.empty.choose}</span>
                 <span className="font-mono text-[11px] px-1.5 py-0.5 rounded-[5px] text-[#5B574F] bg-[#E2DCD0]">

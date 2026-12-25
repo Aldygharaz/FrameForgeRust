@@ -219,7 +219,7 @@ export const JobDetail: FC<JobDetailProps> = ({ job }) => {
           >
             <span className="text-text-muted">{row.label}</span>
             <span className="font-mono text-text-muted truncate">{row.before}</span>
-            <span className="text-[#4A4F57] text-center">→</span>
+            <span className="text-text-muted text-center">→</span>
             <span className="font-mono text-text truncate">{row.after}</span>
           </div>
         ))}
@@ -243,7 +243,7 @@ export const JobDetail: FC<JobDetailProps> = ({ job }) => {
                 }
                 size="sm"
               />
-              <span className="text-[12px] text-[#C7CBD1] truncate">
+              <span className="text-[12px] text-text-muted truncate">
                 {chk.label}
               </span>
             </div>
@@ -255,7 +255,7 @@ export const JobDetail: FC<JobDetailProps> = ({ job }) => {
       {report.notes.length > 0 && (
         <div className="p-[14px_16px] rounded-[12px] bg-raised border border-line flex flex-col gap-1">
           {report.notes.map((note, idx) => (
-            <p key={idx} className="text-[12px] text-[#C7CBD1] m-0 leading-normal">
+            <p key={idx} className="text-[12px] text-text-muted m-0 leading-normal">
               {note}
             </p>
           ))}

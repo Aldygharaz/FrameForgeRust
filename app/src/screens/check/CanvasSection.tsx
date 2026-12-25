@@ -148,7 +148,7 @@ export const CanvasSection: FC = () => {
               onClick={() => handleCanvasSelect(opt.id)}
               className={`h-[56px] rounded-[10px] flex flex-col items-center justify-center gap-1.5 transition-colors cursor-pointer select-none focus-visible:outline-2 focus-visible:outline-ivory focus-visible:outline-offset-2 ${
                 isSelected
-                  ? 'bg-[#1C1F24] border border-[#3A3F47] text-text'
+                  ? 'bg-seg-on border border-line text-text'
                   : 'bg-raised border border-transparent text-text-muted hover:text-text'
               }`}
             >

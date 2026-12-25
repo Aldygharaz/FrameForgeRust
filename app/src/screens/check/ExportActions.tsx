@@ -215,7 +215,7 @@ export const ExportActions: FC = () => {
           type="button"
           onClick={handleExport}
           disabled={!selectedFile || isExporting || needsPreviewFirst}
-          className="w-full h-12 rounded-[12px] bg-ivory text-[#121212] text-[14px] font-medium flex items-center justify-center gap-3 transition-colors duration-140 hover:brightness-[1.04] active:brightness-[0.96] disabled:bg-disabled-bg disabled:text-text-faint disabled:cursor-not-allowed select-none cursor-pointer focus-visible:outline-2 focus-visible:outline-ivory focus-visible:outline-offset-2"
+          className="w-full h-12 rounded-[12px] bg-ivory text-ivory-ink text-[14px] font-medium flex items-center justify-center gap-3 transition-colors duration-140 hover:brightness-[1.04] active:brightness-[0.96] disabled:bg-disabled-bg disabled:text-text-faint disabled:cursor-not-allowed select-none cursor-pointer focus-visible:outline-2 focus-visible:outline-ivory focus-visible:outline-offset-2"
         >
           <span>{isBatch ? `Export ${batchCount} videos` : S.output.export}</span>
           <span className="font-mono text-[11px] px-1.5 py-0.5 rounded-[5px] bg-[#E2DCD0] text-[#5B574F] font-normal">
