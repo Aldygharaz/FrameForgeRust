@@ -1119,3 +1119,38 @@ Cara jalanin:
   cd app; npm test
   cd app; cargo test -p ff-core quality::tests::quality_testdata_calibration -- --ignored --nocapture
   cd app; npm run build:app
+
+## Audit bug + uji aplikasi (Claude, 2026-12-25) — SELESAI, serah terima
+
+Kondisi sekarang: perbaikan ada di `master` (commit `953f5e5` dan `ecbe75a`), sudah di-push.
+
+Yang dikerjakan:
+- `953f5e5` (temuan audit 1–12): batas 100 file menolak seluruh batch; fallback GPU → CPU; argumen encoder sesuai codec (termasuk two-pass dan HEVC); filter blur dan tonemap HDR; preview mengecek status keluar FFmpeg; event hapus file; error tampil sebagai toast.
+- `ecbe75a` (temuan 13–19 + tag warna): tag BT.709; GOP mengikuti frame rate; export dan preview memakai temuan kualitas dan keputusan deinterlace yang sama; `.ffpart` basi dibersihkan; batal setelah validasi dihormati; pemetaan error FFmpeg diperketat; ekstraksi frame dipindah ke `spawn_blocking`.
+- `ecbe75a` (bug yang ketemu saat aplikasi dijalankan): video yang ditambahkan saat startup gagal "FFmpeg is needed first"; folder output yang belum ada membuat export gagal; filter Enhance terbawa ke Optimize ("Preview first"); Fast Start dicek tanpa mengenali `.ffpart` (export selalu "Verified with notes"); teks tidak terbaca di tema terang.
+
+Tes yang dijalankan (sebelum commit `ecbe75a`):
+- `cargo clippy --workspace --all-targets -- -D warnings` → bersih
+- `cargo test --workspace -- --test-threads=1` → lulus (`ff-core` 192 passed, 9 ignored)
+- `cargo test -p ff-core --test real_ffmpeg -- --ignored` → 2 passed
+- `npm test` → 63 passed; `npm run build` → lulus
+- `npm run tauri dev`, diklik otomatis: tambah/hapus video, preview Blur + Enhance, klip perbandingan, export satu dan dua file, batal saat encode (tanpa file sisa), buka Queue/Profiles/Settings/About.
+
+Belum diuji / belum direview:
+- Encoder GPU (PC uji tidak punya yang berfungsi).
+- Warna HDR pada rekaman asli.
+- Notifikasi error di GUI saat export gagal; tema gelap sesudah perbaikan warna.
+- Sebagian besar kode quality scan, compat, Settings, dan Profiles. Profiling performa dan `cargo audit` belum dijalankan.
+
+Sebelum diedarkan (ditunda Bos, belum dikerjakan):
+1. Build ulang installer (`cd app; npm run build:app`); installer 6I belum berisi perbaikan di atas.
+2. Coba installer baru di PC bersih.
+3. Tambah file `LICENSE` (README menyebut MIT, filenya belum ada).
+4. FFmpeg bundling berlisensi GPL v3: sertakan teks lisensi dan sumber untuk build yang dipakai; cek juga apakah hash di `THIRD_PARTY_LICENSES.md` masih cocok dengan binary shared.
+5. Installer belum ditandatangani (lihat `RELEASE-CHECK.md` B8).
+6. Opsional: halaman download di GitHub Pages + installer di GitHub Releases. Aplikasinya sendiri tidak bisa jalan sebagai HTML statis.
+
+Cara jalanin:
+  cd app; npm run tauri dev
+  cd app; npm test
+  cd app; cargo test --workspace -- --test-threads=1
